@@ -1,8 +1,8 @@
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-5-mini';
+const DEFAULT_OPENROUTER_MODEL = 'openrouter/free';
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-const REQUEST_TIMEOUT_MS = 70_000;
+const REQUEST_TIMEOUT_MS = 95_000;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT = 6;
 
@@ -28,6 +28,23 @@ const TRUSTED_DOMAINS = [
 
 type RateBucket = { count: number; resetAt: number };
 const rateBuckets = new Map<string, RateBucket>();
+
+class ProviderError extends Error {
+  constructor(
+    message: string,
+    readonly provider: 'gemini' | 'openrouter',
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ProviderError';
+  }
+}
+
+function isQuotaError(error: unknown, provider?: ProviderError['provider']) {
+  return error instanceof ProviderError
+    && (!provider || error.provider === provider)
+    && (error.status === 429 || /quota|rate.?limit|resource_exhausted/i.test(error.message));
+}
 
 type CitationSource = {
   id: string;
@@ -104,6 +121,7 @@ const reportSchema = {
     limitations: { type: 'string' },
     sources: {
       type: 'array',
+      minItems: 1,
       maxItems: 10,
       items: {
         type: 'object',
@@ -329,34 +347,42 @@ function normalizeReport(raw: Record<string, unknown>, annotationSources: Citati
     const ids = cleanList(value, 8).map((id) => idMap.get(id) ?? id).filter((id) => sources.some((source) => source.id === id));
     return [...new Set(ids.length ? ids : fallbackCitations)];
   };
-  const section = (value: unknown): ReportSection => {
+  const section = (value: unknown, fallbackItems?: unknown, fallbackSummary?: unknown): ReportSection => {
     const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-    return { summary: cleanText(record.summary), items: cleanList(record.items), citationIds: citations(record.citationIds) };
+    const items = cleanList(record.items);
+    return {
+      summary: cleanText(record.summary) || cleanText(fallbackSummary),
+      items: items.length ? items : cleanList(fallbackItems),
+      citationIds: citations(record.citationIds),
+    };
   };
   const quick = raw.quickFacts && typeof raw.quickFacts === 'object' ? raw.quickFacts as Record<string, unknown> : {};
   const effects = raw.sideEffects && typeof raw.sideEffects === 'object' ? raw.sideEffects as Record<string, unknown> : {};
+  const alternateNames = cleanList(raw.alternateNames, 8);
+  const genericName = cleanText(raw.genericName, 120);
+  if (genericName && !alternateNames.includes(genericName)) alternateNames.unshift(genericName);
 
   return {
-    canonicalName: cleanText(raw.canonicalName, 120),
+    canonicalName: cleanText(raw.canonicalName, 120) || cleanText(raw.drugName, 120) || genericName,
     thaiName: cleanText(raw.thaiName, 120),
-    alternateNames: cleanList(raw.alternateNames, 8),
-    overview: cleanText(raw.overview),
+    alternateNames: alternateNames.slice(0, 8),
+    overview: cleanText(raw.overview) || cleanText(raw.summary),
     quickFacts: {
-      drugClass: cleanText(quick.drugClass, 250),
-      forms: cleanList(quick.forms, 8),
-      routes: cleanList(quick.routes, 8),
-      useForViruses: cleanText(quick.useForViruses, 250),
+      drugClass: cleanText(quick.drugClass, 250) || cleanText(raw.drugClass, 250),
+      forms: cleanList(quick.forms, 8).length ? cleanList(quick.forms, 8) : cleanList(raw.forms, 8),
+      routes: cleanList(quick.routes, 8).length ? cleanList(quick.routes, 8) : cleanList(raw.routes, 8),
+      useForViruses: cleanText(quick.useForViruses, 250) || cleanText(raw.useForViruses, 250),
     },
-    generalInformation: section(raw.generalInformation),
-    mechanism: section(raw.mechanism),
+    generalInformation: section(raw.generalInformation, raw.indications),
+    mechanism: section(raw.mechanism, undefined, raw.mechanismOfAction),
     sideEffects: {
-      common: cleanList(effects.common),
+      common: cleanList(effects.common).length ? cleanList(effects.common) : cleanList(raw.commonSideEffects),
       serious: cleanList(effects.serious),
       citationIds: citations(effects.citationIds),
     },
-    precautions: section(raw.precautions),
-    interactions: section(raw.interactions),
-    nursingConsiderations: section(raw.nursingConsiderations),
+    precautions: section(raw.precautions, raw.warnings),
+    interactions: section(raw.interactions, raw.drugInteractions),
+    nursingConsiderations: section(raw.nursingConsiderations, raw.nursingConsiderings),
     limitations: cleanText(raw.limitations, 800),
     sources,
   };
@@ -388,7 +414,11 @@ async function geminiRequest(model: string, apiKey: string, payload: Record<stri
   const data = await response.json() as Record<string, unknown>;
   if (!response.ok) {
     const error = data.error && typeof data.error === 'object' ? data.error as Record<string, unknown> : {};
-    throw new Error(cleanText(error.message, 350) || `Gemini API error (${response.status})`);
+    throw new ProviderError(
+      cleanText(error.message, 350) || `Gemini API error (${response.status})`,
+      'gemini',
+      response.status,
+    );
   }
   return data;
 }
@@ -472,21 +502,21 @@ async function runOpenRouter(
     body: JSON.stringify({
       model,
       temperature: 0.1,
-      max_tokens: 3200,
+      max_tokens: 3600,
       max_tool_calls: 2,
       provider: { require_parameters: true, sort: 'price' },
       messages: [
-        { role: 'system', content: `${systemPrompt(language, audience)}\nYou MUST use the web-search tool before answering and only use its approved-domain results.` },
-        { role: 'user', content: `Research and summarize this drug-name query: ${JSON.stringify(query)}` },
+        { role: 'system', content: `${systemPrompt(language, audience)}\nYou MUST use the web-search tool before answering and only use its approved-domain results. Include at least one source and copy each exact https source URL from the search results into the sources array.` },
+        { role: 'user', content: `Research and summarize this drug-name query: ${JSON.stringify(query)}. Search first, cite the supporting source ids in every section, and include the exact search-result URLs in sources.` },
       ],
       tools: [{
         type: 'openrouter:web_search',
         parameters: {
           engine: 'exa',
-          max_results: 5,
-          max_total_results: 5,
+          max_results: 3,
+          max_total_results: 3,
           max_uses: 1,
-          max_characters: 3000,
+          max_characters: 1500,
           allowed_domains: TRUSTED_DOMAINS,
         },
       }],
@@ -494,19 +524,35 @@ async function runOpenRouter(
         type: 'json_schema',
         json_schema: { name: 'drug_report', strict: true, schema: reportSchema },
       },
+      plugins: [{ id: 'response-healing' }],
     }),
   });
 
   const data = await response.json() as Record<string, unknown>;
   if (!response.ok) {
     const error = data.error && typeof data.error === 'object' ? data.error as Record<string, unknown> : {};
-    throw new Error(cleanText(error.message, 350) || 'OpenRouter ไม่สามารถประมวลผลคำขอนี้ได้');
+    throw new ProviderError(
+      cleanText(error.message, 350) || 'OpenRouter ไม่สามารถประมวลผลคำขอนี้ได้',
+      'openrouter',
+      response.status,
+    );
   }
   const choices = Array.isArray(data.choices) ? data.choices : [];
   const first = choices[0] && typeof choices[0] === 'object' ? choices[0] as Record<string, unknown> : {};
   const message = first.message && typeof first.message === 'object' ? first.message as Record<string, unknown> : {};
+  const parsed = parseContent(message.content);
+  const annotationSources = extractAnnotationSources(message);
+  const report = normalizeReport(parsed, annotationSources);
+  if (!report.overview && report.sources.length > 0) {
+    report.overview = report.generalInformation.summary
+      || report.generalInformation.items[0]
+      || report.mechanism.summary;
+  }
+  if (!report.canonicalName && report.overview && report.sources.length > 0) {
+    report.canonicalName = query;
+  }
   return {
-    report: normalizeReport(parseContent(message.content), extractAnnotationSources(message)),
+    report,
     model: cleanText(data.model, 120) || model,
     provider: 'OpenRouter',
   };
@@ -546,12 +592,27 @@ export async function POST(request: Request) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const result = geminiKey
-      ? await runGemini(geminiKey, query, language, audience, controller.signal)
-      : await runOpenRouter(openRouterKey as string, query, language, audience, controller.signal);
+    let result;
+    if (geminiKey) {
+      try {
+        result = await runGemini(geminiKey, query, language, audience, controller.signal);
+      } catch (error) {
+        if (!openRouterKey || !isQuotaError(error, 'gemini')) throw error;
+        console.warn('Gemini quota unavailable; retrying with OpenRouter.');
+        result = await runOpenRouter(openRouterKey, query, language, audience, controller.signal);
+      }
+    } else {
+      result = await runOpenRouter(openRouterKey as string, query, language, audience, controller.signal);
+    }
     const report = result.report;
 
     if (!report.canonicalName || !report.overview || report.sources.length === 0) {
+      console.warn('Drug report rejected by validation:', {
+        provider: result.provider,
+        canonicalName: Boolean(report.canonicalName),
+        overview: Boolean(report.overview),
+        sources: report.sources.length,
+      });
       return json({ error: 'ไม่พบข้อมูลที่น่าเชื่อถือเพียงพอสำหรับชื่อนี้ กรุณาตรวจสอบการสะกดหรือลองชื่อสามัญ' }, 422);
     }
 
@@ -570,6 +631,9 @@ export async function POST(request: Request) {
       return json({ error: 'การค้นหาใช้เวลานานเกินไป กรุณาลองใหม่' }, 504);
     }
     console.error('Drug search failed:', error instanceof Error ? error.message : 'Unknown error');
+    if (isQuotaError(error)) {
+      return json({ error: 'โควตาของผู้ให้บริการ AI เต็มหรือกำลังมีผู้ใช้จำนวนมาก กรุณารอสักครู่แล้วลองใหม่' }, 429);
+    }
     return json({ error: 'เกิดข้อผิดพลาดขณะค้นข้อมูล กรุณาลองใหม่อีกครั้ง' }, 500);
   } finally {
     clearTimeout(timeout);
