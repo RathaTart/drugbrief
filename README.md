@@ -11,15 +11,16 @@
 3. ใส่ `GEMINI_API_KEY` ของคุณใน `.env.local` — ห้าม commit ไฟล์นี้
 4. เปิดด้วย `npm run dev`
 
-ค่าปริยายใช้ `gemini-2.5-flash` เปลี่ยนได้ด้วย `GEMINI_MODEL` หาก Gemini เต็มโควตาหรือไม่ได้ตั้งค่า ระบบจะใช้ OpenRouter เป็น fallback เมื่อมี `OPENROUTER_API_KEY` โดยค่าปริยายของ OpenRouter คือ `openrouter/free`
+เมื่อมี `OPENROUTER_API_KEY` ระบบจะใช้ OpenRouter เป็นผู้ให้บริการหลัก โดยค่าปริยายคือ `openai/gpt-oss-20b` และใช้ Gemini เป็น fallback เมื่อ OpenRouter เต็มโควตา
 
 ## การทำงาน
 
 - หน้าเว็บส่งเฉพาะชื่อยา ภาษา และประเภทผู้อ่านมายัง `/api/drug`
 - API key อยู่ฝั่งเซิร์ฟเวอร์เท่านั้น
-- เซิร์ฟเวอร์เลือก Gemini ก่อนเมื่อมี `GEMINI_API_KEY` และใช้ Google Search grounding
+- เซิร์ฟเวอร์เลือก OpenRouter ก่อนเมื่อมี `OPENROUTER_API_KEY` และใช้ `openai/gpt-oss-20b` พร้อม web search
 - Gemini ใช้รอบค้นข้อมูลและรอบจัดรูปแบบ JSON แยกกัน เพื่อให้ใช้ free-tier search กับ structured output ได้อย่างเสถียร
-- หากไม่มี Gemini key หรือ Gemini ตอบกลับว่าเต็มโควตา ระบบจะใช้ OpenRouter พร้อม `openrouter:web_search` โดยอัตโนมัติ (โมเดลฟรี แต่การค้นเว็บของ OpenRouter อาจมีค่าใช้จ่าย)
+- หาก OpenRouter เต็มโควตา ระบบจะใช้ Gemini พร้อม Google Search grounding เป็น fallback โดยอัตโนมัติ
+- แหล่งอ้างอิงแสดงข้อความสนับสนุนจากผลการค้นหาเพื่อให้ตรวจสอบที่มาของข้อสรุปได้ โดยไม่เปิดเผย chain-of-thought ภายในของโมเดล
 - ระบบรับอ้างอิงเฉพาะแหล่งทางการหรือสถาบันการแพทย์ที่กำหนด เช่น DailyMed, MedlinePlus, FDA, อย. ไทย, มหิดล, EMA, WHO, NHS, NIH, Mayo Clinic และหน่วยงานกำกับยาในประเทศต่าง ๆ
 - คำตอบถูกตรวจรูปแบบและกรอง URL อ้างอิงก่อนส่งให้เบราว์เซอร์
 - มี input validation, request timeout, best-effort rate limiting และคำเตือนด้านการแพทย์

@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
-type Source = { id: string; title: string; url: string; publisher: string };
+type Source = { id: string; title: string; url: string; publisher: string; excerpt: string };
 type ReportSection = { summary: string; items: string[]; citationIds: string[] };
 type DrugReport = {
   canonicalName: string;
@@ -20,14 +20,21 @@ type DrugReport = {
   limitations: string;
   sources: Source[];
 };
-type ResultMeta = { query: string; generatedAt: string; model: string; provider: string; searchedWeb: boolean };
+type ResultMeta = {
+  query: string;
+  generatedAt: string;
+  model: string;
+  provider: string;
+  searchedWeb: boolean;
+  usage?: { promptTokens: number; completionTokens: number; reasoningTokens: number; totalTokens: number; webSearchRequests: number; costUsd: number | null };
+};
 
 const examples = ['Ceftriaxone', 'Paracetamol', 'Amoxicillin'];
 
 function CitationPills({ ids, sources }: { ids: string[]; sources: Source[] }) {
   const available = ids.map((id) => sources.find((source) => source.id === id)).filter((source): source is Source => Boolean(source));
   if (!available.length) return null;
-  return <span className="citation-pills" aria-label="แหล่งอ้างอิง">{available.map((source) => <a key={source.id} href={source.url} target="_blank" rel="noreferrer" title={source.title}>{source.id.replace('S', '')}</a>)}</span>;
+  return <span className="citation-pills" aria-label="แหล่งอ้างอิง">{available.map((source) => <a key={source.id} href={`#source-${source.id}`} title={`ดูข้อความสนับสนุนจาก ${source.title}`}>{source.id.replace('S', '')}</a>)}</span>;
 }
 
 function ReportSectionView({ number, eyebrow, title, section, sources }: { number: string; eyebrow: string; title: string; section: ReportSection; sources: Source[] }) {
@@ -174,11 +181,11 @@ export default function DrugSearch() {
             {report.limitations && <aside className="limitations"><strong>ข้อจำกัดของรายงานนี้</strong><p>{report.limitations}</p></aside>}
 
             <section className="source-section">
-              <div className="source-heading"><small>REFERENCES</small><h2>แหล่งข้อมูลที่ระบบใช้</h2><p>กดเปิดเพื่อตรวจสอบรายละเอียดกับต้นฉบับก่อนนำข้อมูลไปใช้</p></div>
-              <ol>{report.sources.map((source, index) => <li key={source.id}><span>{index + 1}</span><div><strong>{source.title}</strong><small>{source.publisher}</small></div><a href={source.url} target="_blank" rel="noreferrer">เปิดแหล่งข้อมูล ↗</a></li>)}</ol>
+              <div className="source-heading"><small>REFERENCES &amp; EVIDENCE</small><h2>แหล่งข้อมูลและข้อความสนับสนุน</h2><p>เลขอ้างอิงในรายงานจะพามาที่ข้อความจากผลการค้นหา กรุณาเปิดต้นฉบับเพื่อตรวจสอบบริบทเต็มก่อนใช้งาน</p></div>
+              <ol>{report.sources.map((source, index) => <li key={source.id} id={`source-${source.id}`}><span>{index + 1}</span><div><strong>{source.title}</strong><small>{source.publisher}</small>{source.excerpt && <blockquote><b>ข้อความที่ใช้อ้างอิง</b>{source.excerpt}</blockquote>}</div><a href={source.url} target="_blank" rel="noreferrer">เปิดต้นฉบับ ↗</a></li>)}</ol>
             </section>
 
-            <p className="model-note">สร้างผ่าน {meta.provider} · {meta.model} · ตรวจสอบข้อมูลกับเอกสารกำกับยาและผู้เชี่ยวชาญก่อนใช้งานจริง</p>
+            <p className="model-note">สร้างผ่าน {meta.provider} · {meta.model}{meta.usage?.totalTokens ? ` · ${meta.usage.totalTokens.toLocaleString()} tokens` : ''} · ตรวจสอบข้อมูลกับเอกสารกำกับยาและผู้เชี่ยวชาญก่อนใช้งานจริง</p>
           </div>
         </article>}
       </main>
