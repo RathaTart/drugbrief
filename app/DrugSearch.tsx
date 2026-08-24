@@ -2,6 +2,8 @@
 
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 type Source = { id: string; title: string; url: string; publisher: string; excerpt: string };
 type ReportSection = { summary: string; items: string[]; citationIds: string[] };
@@ -30,6 +32,34 @@ type ResultMeta = {
 };
 
 const examples = ['Ceftriaxone', 'Paracetamol', 'Amoxicillin'];
+
+function normalizeSourceMarkdown(value: string) {
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+(#{1,6}[ \t]+)/g, '\n\n$1')
+    .replace(/[ \t]+((?:references?|แหล่งอ้างอิง)\s*:)/gi, '\n\n**$1** ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function SourceMarkdown({ content }: { content: string }) {
+  return (
+    <blockquote className="source-excerpt">
+      <b className="source-excerpt-label">ข้อความที่ใช้อ้างอิง</b>
+      <div className="source-markdown">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+            img: ({ alt }) => <span className="source-image-placeholder">[ภาพ: {alt || 'ไม่มีคำอธิบาย'}]</span>,
+          }}
+        >
+          {normalizeSourceMarkdown(content)}
+        </ReactMarkdown>
+      </div>
+    </blockquote>
+  );
+}
 
 function CitationPills({ ids, sources }: { ids: string[]; sources: Source[] }) {
   const available = ids.map((id) => sources.find((source) => source.id === id)).filter((source): source is Source => Boolean(source));
@@ -182,7 +212,7 @@ export default function DrugSearch() {
 
             <section className="source-section">
               <div className="source-heading"><small>REFERENCES &amp; EVIDENCE</small><h2>แหล่งข้อมูลและข้อความสนับสนุน</h2><p>เลขอ้างอิงในรายงานจะพามาที่ข้อความจากผลการค้นหา กรุณาเปิดต้นฉบับเพื่อตรวจสอบบริบทเต็มก่อนใช้งาน</p></div>
-              <ol>{report.sources.map((source, index) => <li key={source.id} id={`source-${source.id}`}><span>{index + 1}</span><div><strong>{source.title}</strong><small>{source.publisher}</small>{source.excerpt && <blockquote><b>ข้อความที่ใช้อ้างอิง</b>{source.excerpt}</blockquote>}</div><a href={source.url} target="_blank" rel="noreferrer">เปิดต้นฉบับ ↗</a></li>)}</ol>
+              <ol>{report.sources.map((source, index) => <li key={source.id} id={`source-${source.id}`}><span>{index + 1}</span><div><strong>{source.title}</strong><small>{source.publisher}</small>{source.excerpt && <SourceMarkdown content={source.excerpt} />}</div><a href={source.url} target="_blank" rel="noreferrer">เปิดต้นฉบับ ↗</a></li>)}</ol>
             </section>
 
             <p className="model-note">สร้างผ่าน {meta.provider} · {meta.model}{meta.usage?.totalTokens ? ` · ${meta.usage.totalTokens.toLocaleString()} tokens` : ''} · ตรวจสอบข้อมูลกับเอกสารกำกับยาและผู้เชี่ยวชาญก่อนใช้งานจริง</p>
