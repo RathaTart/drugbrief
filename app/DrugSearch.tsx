@@ -122,7 +122,7 @@ export default function DrugSearch() {
   };
 
   function cacheKey(sectionKey: DetailSectionKey) {
-    return ['static-three-v1', meta?.query ?? query, meta?.generatedAt ?? '', language, audience, sectionKey].join('|');
+    return ['full-static-v2', meta?.query ?? query, meta?.generatedAt ?? '', language, audience, sectionKey].join('|');
   }
 
   function sectionPayload(sectionKey: DetailSectionKey) {

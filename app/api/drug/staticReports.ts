@@ -312,35 +312,246 @@ export function getStaticDrugDetail(query: string, language: Language, sectionKe
     nursingConsiderations: 'Healthcare practice considerations',
   };
 
-  let summary = '';
-  let items: string[] = [];
-  let citationIds: string[] = [];
-  if (sectionKey === 'sideEffects') {
-    summary = th
-      ? 'แยกอาการที่ควรเฝ้าดูออกจากอาการรุนแรงที่ต้องประเมินหรือขอความช่วยเหลือทันที'
-      : 'Distinguish effects to monitor from serious symptoms requiring urgent assessment.';
-    items = [
-      ...(th ? ['**พบบ่อย / ควรเฝ้าดู**'] : ['**Common / monitor**']),
-      ...report.sideEffects.common,
-      ...(th ? ['**อาการอันตราย**'] : ['**Serious warning signs**']),
-      ...report.sideEffects.serious,
-    ];
-    citationIds = report.sideEffects.citationIds;
-  } else {
-    const section = report[sectionKey];
-    summary = section.summary;
-    items = section.items;
-    citationIds = section.citationIds;
-  }
+  const section = sectionKey === 'sideEffects' ? null : report[sectionKey];
+  const summary = sectionKey === 'sideEffects'
+    ? (th ? 'แยกอาการที่ควรเฝ้าดูออกจากอาการรุนแรงที่ต้องประเมินหรือขอความช่วยเหลือทันที' : 'Distinguish effects to monitor from serious symptoms requiring urgent assessment.')
+    : section?.summary ?? '';
+  const citationIds = sectionKey === 'sideEffects' ? report.sideEffects.citationIds : section?.citationIds ?? [];
+  const citations = citationIds.map((id) => {
+    const source = report.sources.find((item) => item.id === id);
+    return source ? `[${id}](${source.url})` : '';
+  }).filter(Boolean).join(' ');
+  const bullets = (items: string[]) => items.length
+    ? items.map((item) => `- ${item}`).join('\n')
+    : (th ? '- ไม่มีรายการย่อยเพิ่มเติม' : '- No additional subpoints.');
+
+  const mechanismSteps: Record<string, { th: string[]; en: string[] }> = {
+    Ceftriaxone: {
+      th: [
+        'Ceftriaxone เป็นยากลุ่ม beta-lactam ที่เข้าจับ penicillin-binding proteins (PBPs) ของแบคทีเรีย',
+        'การจับ PBP รบกวนขั้นตอนเชื่อมขวาง peptidoglycan ซึ่งเป็นโครงสร้างสำคัญของผนังเซลล์',
+        'เมื่อผนังเซลล์ไม่สมบูรณ์ เชื้อที่กำลังแบ่งตัวจะสูญเสียความคงตัวและตาย จึงจัดเป็นยาฆ่าเชื้อแบคทีเรีย',
+        'การดื้อยาอาจเกิดจาก beta-lactamase การเปลี่ยนแปลง PBP หรือการลดการผ่านเข้าสู่เชื้อ จึงต้องพิจารณาผลเพาะเชื้อและความไวเมื่อมีข้อมูล',
+      ],
+      en: [
+        'Ceftriaxone is a beta-lactam that binds bacterial penicillin-binding proteins (PBPs).',
+        'PBP binding disrupts peptidoglycan cross-linking, an essential step in bacterial cell-wall construction.',
+        'Loss of cell-wall integrity causes susceptible, actively dividing bacteria to die; ceftriaxone is therefore bactericidal.',
+        'Resistance may involve beta-lactamases, altered PBPs, or reduced permeability, so culture and susceptibility results matter when available.',
+      ],
+    },
+    Paracetamol: {
+      th: [
+        'Paracetamol ออกฤทธิ์เด่นในระบบประสาทส่วนกลางเพื่อลดการรับรู้ความปวดและลดไข้',
+        'ฤทธิ์ลดไข้สัมพันธ์กับการปรับการควบคุมอุณหภูมิของร่างกาย ทำให้การระบายความร้อนกลับสู่สมดุล',
+        'กลไกทั้งหมดของฤทธิ์ระงับปวดยังไม่อธิบายได้สมบูรณ์ จึงไม่ควรกล่าวว่าเกิดจากเป้าหมายโมเลกุลเพียงชนิดเดียว',
+        'ยานี้ไม่ฆ่าเชื้อแบคทีเรียหรือไวรัส และไม่แก้สาเหตุของอาการปวดหรือไข้โดยตรง',
+      ],
+      en: [
+        'Paracetamol acts mainly in the central nervous system to reduce pain perception and fever.',
+        'Its antipyretic effect involves regulation of the body’s temperature-control pathways and restoration of heat balance.',
+        'The complete analgesic mechanism remains incompletely defined and should not be reduced to one molecular target.',
+        'It does not kill bacteria or viruses and does not directly treat the underlying cause of pain or fever.',
+      ],
+    },
+    Amoxicillin: {
+      th: [
+        'Amoxicillin เป็น beta-lactam กลุ่ม aminopenicillin ที่เข้าจับ penicillin-binding proteins (PBPs)',
+        'การจับ PBP ยับยั้งการสร้างและเชื่อมขวาง peptidoglycan ของผนังเซลล์แบคทีเรีย',
+        'ผนังเซลล์ที่อ่อนแอทำให้เชื้อที่ไวต่อยาแตกและตาย จึงเป็นยาฆ่าเชื้อแบคทีเรีย',
+        'เชื้อที่สร้าง beta-lactamase หรือมี PBP เปลี่ยนแปลงอาจไม่ไวต่อยา จึงต้องใช้ตามข้อบ่งใช้และข้อมูลความไวของเชื้อ',
+      ],
+      en: [
+        'Amoxicillin is an aminopenicillin beta-lactam that binds penicillin-binding proteins (PBPs).',
+        'PBP binding inhibits peptidoglycan synthesis and cross-linking in the bacterial cell wall.',
+        'The weakened wall causes susceptible bacteria to lyse and die, making amoxicillin bactericidal.',
+        'Beta-lactamase production or altered PBPs can confer resistance, so approved indications and susceptibility information remain important.',
+      ],
+    },
+  };
+
+  const fullSections: Record<DetailSectionKey, string> = {
+    generalInformation: `## ${th ? 'ยานี้คืออะไร' : 'What this medicine is'}
+
+${report.overview} ${citations}
+
+## ${th ? 'ข้อมูลจำแนกและรูปแบบ' : 'Classification and presentation'}
+
+- **${th ? 'กลุ่มยา' : 'Drug class'}:** ${report.quickFacts.drugClass}
+- **${th ? 'รูปแบบที่พบ' : 'Available forms'}:** ${report.quickFacts.forms.join(', ')}
+- **${th ? 'ทางให้ยา' : 'Routes'}:** ${report.quickFacts.routes.join(', ')}
+- **${th ? 'ใช้กับไวรัสหรือไม่' : 'Treats viruses?'}:** ${report.quickFacts.useForViruses}
+
+## ${th ? 'ขอบเขตการใช้โดยทั่วไป' : 'General scope of use'}
+
+${summary} ${citations}
+
+${bullets(report.generalInformation.items)}
+
+## ${th ? 'สิ่งที่ต้องยืนยันก่อนนำข้อมูลไปใช้' : 'What must be confirmed before use'}
+
+${bullets(th ? [
+      'ยืนยันชื่อสามัญ ชื่อการค้า ความแรง รูปแบบยา และทางให้ยาจากฉลากจริง',
+      'ยืนยันข้อบ่งใช้กับคำสั่งยาและข้อมูลของผู้ป่วย ไม่อนุมานจากชื่อยาเพียงอย่างเดียว',
+      'สำหรับยาปฏิชีวนะ ให้พิจารณาตำแหน่งติดเชื้อ ผลเพาะเชื้อ ความไวของเชื้อ และแนวทางของสถานพยาบาลเมื่อมีข้อมูล',
+      'รายละเอียดนี้ไม่กำหนดขนาดยา ช่วงห่าง ระยะเวลา หรือการปรับยารายบุคคล',
+    ] : [
+      'Confirm the generic name, brand, strength, formulation, and route on the actual product label.',
+      'Confirm the indication against the authorized order and patient context rather than inferring it from the drug name alone.',
+      'For antibiotics, consider infection site, culture, susceptibility, and local guidance when available.',
+      'This detail does not set an individual dose, interval, duration, or adjustment.',
+    ])}`,
+
+    mechanism: `## ${th ? 'ภาพรวมกลไก' : 'Mechanism overview'}
+
+${summary} ${citations}
+
+## ${th ? 'ลำดับการออกฤทธิ์' : 'How the effect develops'}
+
+${bullets((mechanismSteps[report.canonicalName]?.[language] ?? [summary]))}
+
+## ${th ? 'ความหมายทางคลินิก' : 'Clinical meaning'}
+
+${bullets(th ? [
+      'กลไกอธิบายเหตุผลที่ยาอาจช่วยในข้อบ่งใช้ที่เหมาะสม แต่ไม่ยืนยันว่าผู้ป่วยรายหนึ่งจะตอบสนอง',
+      'ผลการรักษาขึ้นกับการวินิจฉัย ความไวของเชื้อหรือสาเหตุของอาการ รูปแบบยา การได้รับยา และปัจจัยของผู้ป่วย',
+      'กลไกไม่สามารถใช้แทนการตรวจคำสั่งยา ข้อห้ามใช้ ความเข้ากันได้ หรือแนวทางการติดตาม',
+    ] : [
+      'The mechanism explains why the drug may help in an appropriate indication but does not guarantee an individual response.',
+      'Clinical effect depends on diagnosis, organism susceptibility or symptom cause, formulation, exposure, and patient factors.',
+      'Mechanism alone cannot replace checks of the order, contraindications, compatibility, or monitoring plan.',
+    ])}`,
+
+    sideEffects: `## ${th ? 'อาการที่พบบ่อยหรือควรเฝ้าดู' : 'Common effects or effects to monitor'}
+
+${bullets(report.sideEffects.common)}
+
+อาการเหล่านี้ควรประเมินตามเวลาเริ่ม ความรุนแรง แนวโน้ม และผลกระทบต่อผู้ป่วย ไม่ควรสรุปสาเหตุจากรายการเพียงอย่างเดียว ${citations}
+
+## ${th ? 'สัญญาณอันตรายที่ต้องประเมินเร่งด่วน' : 'Serious warning signs requiring urgent assessment'}
+
+${bullets(report.sideEffects.serious)}
+
+## ${th ? 'เมื่อพบอาการ ควรเก็บข้อมูลอะไร' : 'Information to collect when symptoms occur'}
+
+${bullets(th ? [
+      'เวลาที่เริ่มอาการ ความสัมพันธ์กับการได้รับยา และการเปลี่ยนแปลงหลังได้รับแต่ละครั้ง',
+      'ตำแหน่ง ลักษณะ ความรุนแรง อาการร่วม และการดำเนินของอาการ',
+      'ยาร่วม ผลิตภัณฑ์ซ้ำซ้อน ประวัติแพ้ และโรคร่วมที่อาจอธิบายอาการ',
+      'สัญญาณชีพ ผลตรวจทางห้องปฏิบัติการ หรือข้อมูลอื่นตามแผนของสถานพยาบาล',
+      'หากสงสัยอาการแพ้รุนแรง ผื่นพุพอง หายใจลำบาก หมดสติ เลือดออกผิดปกติ หรืออวัยวะผิดปกติ ให้ขอความช่วยเหลือเร่งด่วน',
+    ] : [
+      'Record onset, timing relative to administration, and change after each exposure.',
+      'Describe location, character, severity, associated symptoms, and progression.',
+      'Review concomitant medicines, duplicate products, allergy history, and comorbid causes.',
+      'Use vital signs, laboratory results, and other monitoring required by the care plan.',
+      'Urgently escalate suspected anaphylaxis, blistering rash, breathing difficulty, collapse, abnormal bleeding, or organ injury.',
+    ])}`,
+
+    precautions: `## ${th ? 'ข้อควรระวังหลัก' : 'Core precautions'}
+
+${summary} ${citations}
+
+${bullets(report.precautions.items)}
+
+## ${th ? 'รายการตรวจสอบก่อนใช้' : 'Pre-use checklist'}
+
+${bullets(th ? [
+      'ตรวจประวัติแพ้ยาและลักษณะปฏิกิริยาเดิมให้ชัดเจน โดยเฉพาะยากลุ่มเดียวกันหรือกลุ่มที่เกี่ยวข้อง',
+      'ทบทวนอายุ การตั้งครรภ์/ให้นม การทำงานของไตและตับ และโรคร่วมตามความเกี่ยวข้องกับฉลากยา',
+      'ตรวจรูปแบบยา ทางให้ยา สารละลายหรืออุปกรณ์ที่เกี่ยวข้อง และเงื่อนไขการเตรียมตามฉลากจริง',
+      'ยืนยันว่าไม่มีคำสั่งซ้ำ ผลิตภัณฑ์ซ้ำส่วนประกอบ หรือข้อห้ามเฉพาะกลุ่มผู้ป่วย',
+    ] : [
+      'Clarify allergy history and the nature of any previous reaction, especially to related drug classes.',
+      'Review age, pregnancy or breastfeeding, renal and hepatic function, and relevant comorbidities against the label.',
+      'Check formulation, route, diluent or device requirements, and preparation conditions on the actual product label.',
+      'Confirm there is no duplicate order, duplicate ingredient, or population-specific contraindication.',
+    ])}
+
+## ${th ? 'ระหว่างติดตาม' : 'During monitoring'}
+
+${bullets(th ? [
+      'เฝ้าดูอาการใหม่หลังเริ่มยา โดยเฉพาะอาการแพ้ ผื่น อาการทางทางเดินอาหาร และสัญญาณอวัยวะผิดปกติที่ระบุในฉลาก',
+      'เปรียบเทียบกับค่าพื้นฐานและบันทึกแนวโน้ม ไม่อาศัยค่าครั้งเดียวเมื่อบริบทต้องติดตามต่อเนื่อง',
+      'หากข้อมูลผู้ป่วยไม่ตรงกับเงื่อนไขในรายงานนี้ ให้หยุดใช้ข้อสรุปทั่วไปและตรวจแหล่งอ้างอิงฉบับเต็ม',
+    ] : [
+      'Watch for new symptoms after initiation, especially hypersensitivity, rash, gastrointestinal effects, and label-listed organ injury.',
+      'Compare with baseline and document trends rather than relying on one isolated observation.',
+      'If the patient context falls outside this report, stop relying on the general summary and consult the full source.',
+    ])}`,
+
+    interactions: `## ${th ? 'ปฏิกิริยาที่ต้องทบทวน' : 'Interactions to review'}
+
+${summary} ${citations}
+
+${bullets(report.interactions.items)}
+
+## ${th ? 'วิธีตรวจสอบอย่างเป็นระบบ' : 'A structured interaction check'}
+
+${bullets(th ? [
+      'รวบรวมยาตามใบสั่ง ยาที่ซื้อเอง สมุนไพร อาหารเสริม แอลกอฮอล์ และผลิตภัณฑ์ใช้เป็นครั้งคราว',
+      'ตรวจทั้งชื่อสามัญและส่วนประกอบ ไม่พึ่งชื่อการค้า เพราะผลิตภัณฑ์สูตรผสมอาจทำให้ได้รับตัวยาซ้ำ',
+      'แยกปฏิกิริยาที่เปลี่ยนระดับยา ปฏิกิริยาที่เพิ่มผลข้างเคียง และปัญหาความเข้ากันได้ทางกายภาพของการให้ยา',
+      'พิจารณาว่าต้องติดตามอาการ ผลตรวจ หรือเวลาให้ยาตามฉลาก คำสั่ง และแนวทางของสถานพยาบาลหรือไม่',
+      'รายการนี้ไม่ครอบคลุมยาร่วมทุกชนิด หากไม่แน่ใจให้ตรวจฐานข้อมูลปฏิกิริยาระหว่างยาและฉลากฉบับเต็ม',
+    ] : [
+      'Collect prescribed medicines, OTC products, herbal products, supplements, alcohol use, and intermittent treatments.',
+      'Check generic ingredients as well as brand names because combination products can duplicate exposure.',
+      'Distinguish interactions that alter exposure, interactions that compound adverse effects, and physical compatibility problems.',
+      'Determine whether symptoms, laboratory values, or administration timing require monitoring under the label, order, or local protocol.',
+      'This is not an exhaustive interaction list; consult a complete interaction resource and the full label when uncertain.',
+    ])}`,
+
+    nursingConsiderations: `## ${th ? 'ก่อนให้ยา' : 'Before administration'}
+
+${summary} ${citations}
+
+${bullets(report.nursingConsiderations.items)}
+
+${bullets(th ? [
+      'ใช้หลักตรวจสอบสิทธิ์การให้ยาของสถานพยาบาล รวมถึงผู้ป่วย ยา ขนาด ทาง เวลา ข้อบ่งใช้ และการบันทึก',
+      'เปรียบเทียบคำสั่งกับฉลากจริง ความแรง รูปแบบ สารละลาย และเงื่อนไขการเตรียม',
+      'บันทึกข้อมูลพื้นฐานที่จำเป็นต่อการประเมินผลและความปลอดภัยตามบริบทของยา',
+    ] : [
+      'Apply the organization’s medication-administration checks, including patient, drug, dose, route, time, indication, and documentation.',
+      'Compare the order with the actual label, strength, formulation, diluent, and preparation requirements.',
+      'Document baseline information needed to assess effectiveness and safety for this medicine.',
+    ])}
+
+## ${th ? 'ระหว่างและหลังให้ยา' : 'During and after administration'}
+
+${bullets(th ? [
+      'สังเกตการตอบสนองตามข้อบ่งใช้และเฝ้าระวังอาการไม่พึงประสงค์ที่เกี่ยวข้อง โดยเน้นการเปลี่ยนแปลงจากค่าพื้นฐาน',
+      'ตรวจตำแหน่งให้ยา อุปกรณ์ อัตรา หรือความเข้ากันได้ตามทางให้ยาและแนวทางของผลิตภัณฑ์',
+      'บันทึกเวลาที่ให้ยา การตอบสนอง เหตุการณ์ผิดปกติ การดำเนินการ และการส่งต่อข้อมูลให้ทีมดูแล',
+      'ให้ข้อมูลผู้ป่วยเรื่องวัตถุประสงค์ อาการที่ควรแจ้ง และการหลีกเลี่ยงการใช้ยาซ้ำหรือยาที่เหลือเองตามความเหมาะสม',
+    ] : [
+      'Observe response to the indication and relevant adverse effects, focusing on change from baseline.',
+      'Check the administration site, device, rate, or compatibility according to the route and product instructions.',
+      'Document administration time, response, abnormal events, actions taken, and handoff information.',
+      'Explain the purpose, symptoms to report, and avoidance of duplicate or leftover self-medication when relevant.',
+    ])}
+
+## ${th ? 'เกณฑ์ส่งต่อหรือขอความช่วยเหลือ' : 'Escalation triggers'}
+
+${bullets(th ? [
+      'อาการแพ้รุนแรง หายใจลำบาก ความดันตก หมดสติ หรือผื่นพุพอง/ผิวหนังลอก',
+      'อาการรุนแรงหรือแย่ลงอย่างรวดเร็ว ผลตรวจผิดปกติสำคัญ หรือสงสัยได้รับยาเกิน/ยาซ้ำ',
+      'คำสั่งไม่ชัดเจน ความแรงหรือรูปแบบไม่ตรง ปัญหาความเข้ากันได้ หรือบริบทที่อยู่นอกขอบเขตฉลาก',
+    ] : [
+      'Severe hypersensitivity, breathing difficulty, hypotension, collapse, or blistering/peeling skin.',
+      'Rapid deterioration, important abnormal results, or suspected overdose or duplicate exposure.',
+      'An unclear order, strength or formulation mismatch, compatibility concern, or context outside the label.',
+    ])}`,
+  };
 
   const evidence = report.sources
     .filter((source) => citationIds.includes(source.id))
     .map((source) => `### [${source.id} - ${source.title}](${source.url})\n${source.excerpt}`)
     .join('\n\n');
-  const points = items.length ? items.map((item) => `- ${item}`).join('\n') : (th ? '- ไม่มีหัวข้อย่อยเพิ่มเติมจากหลักฐานที่คัดไว้' : '- No additional subpoints are available in the curated evidence.');
   const safety = th
-    ? 'ข้อมูลนี้เป็นรายงานคงที่เพื่อช่วยค้นข้อมูล ไม่ใช้แทนคำสั่งยา ฉลากผลิตภัณฑ์ แนวทางสถานพยาบาล หรือการประเมินของผู้เชี่ยวชาญ'
-    : 'This fixed report supports information retrieval and does not replace an authorized order, product label, local protocol, or professional assessment.';
+    ? `${report.limitations}\n\nข้อมูลนี้เป็นรายงานคงที่เพื่อช่วยค้นข้อมูล ไม่ใช้แทนคำสั่งยา ฉลากผลิตภัณฑ์ แนวทางสถานพยาบาล หรือการประเมินของผู้เชี่ยวชาญ`
+    : `${report.limitations}\n\nThis fixed report supports information retrieval and does not replace an authorized order, product label, local protocol, or professional assessment.`;
 
-  return `# ${titles[sectionKey]}\n\n> ${summary}\n\n## ${th ? 'ประเด็นสำคัญ' : 'Key points'}\n\n${points}\n\n## ${th ? 'หลักฐานที่ใช้' : 'Evidence used'}\n\n${evidence}\n\n## ${th ? 'ขอบเขตความปลอดภัย' : 'Safety boundary'}\n\n${safety}`;
+  return `# ${titles[sectionKey]}\n\n> ${summary} ${citations}\n\n${fullSections[sectionKey]}\n\n## ${th ? 'หลักฐานที่ใช้' : 'Evidence used'}\n\n${evidence}\n\n## ${th ? 'ขอบเขตความปลอดภัย' : 'Safety boundary'}\n\n${safety}`;
 }
