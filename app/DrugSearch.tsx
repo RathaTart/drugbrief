@@ -30,6 +30,8 @@ type ResultMeta = {
   searchedWeb: boolean;
   usage?: { promptTokens: number; completionTokens: number; reasoningTokens: number; totalTokens: number; webSearchRequests: number; costUsd: number | null };
 };
+type DetailSectionKey = 'generalInformation' | 'mechanism' | 'sideEffects' | 'precautions' | 'interactions' | 'nursingConsiderations';
+type DetailResult = { markdown: string; cached: boolean; provider: string; model: string };
 
 const examples = ['Ceftriaxone', 'Paracetamol', 'Amoxicillin'];
 
@@ -61,16 +63,32 @@ function SourceMarkdown({ content }: { content: string }) {
   );
 }
 
+function DetailMarkdown({ content }: { content: string }) {
+  return (
+    <div className="detail-markdown">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+          img: ({ alt }) => <span className="detail-image-placeholder">[ภาพ: {alt || 'ไม่มีคำอธิบาย'}]</span>,
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 function CitationPills({ ids, sources }: { ids: string[]; sources: Source[] }) {
   const available = ids.map((id) => sources.find((source) => source.id === id)).filter((source): source is Source => Boolean(source));
   if (!available.length) return null;
   return <span className="citation-pills" aria-label="แหล่งอ้างอิง">{available.map((source) => <a key={source.id} href={`#source-${source.id}`} title={`ดูข้อความสนับสนุนจาก ${source.title}`}>{source.id.replace('S', '')}</a>)}</span>;
 }
 
-function ReportSectionView({ number, eyebrow, title, section, sources }: { number: string; eyebrow: string; title: string; section: ReportSection; sources: Source[] }) {
+function ReportSectionView({ number, eyebrow, title, sectionKey, section, sources, onDetails }: { number: string; eyebrow: string; title: string; sectionKey: DetailSectionKey; section: ReportSection; sources: Source[]; onDetails: (section: DetailSectionKey) => void }) {
   return (
     <section className="report-section">
-      <div className="section-heading"><span>{number}</span><div><small>{eyebrow}</small><h2>{title}</h2></div></div>
+      <div className="section-heading"><span>{number}</span><div className="section-title"><small>{eyebrow}</small><h2>{title}</h2></div><button className="detail-trigger" type="button" onClick={() => onDetails(sectionKey)}>ดูรายละเอียด <i>↗</i></button></div>
       {section.summary && <p className="section-summary">{section.summary} <CitationPills ids={section.citationIds} sources={sources} /></p>}
       {section.items.length > 0 && <ul className="detail-list">{section.items.map((item, index) => <li key={`${number}-${index}`}><i>✓</i><span>{item}</span></li>)}</ul>}
     </section>
@@ -85,7 +103,114 @@ export default function DrugSearch() {
   const [error, setError] = useState('');
   const [report, setReport] = useState<DrugReport | null>(null);
   const [meta, setMeta] = useState<ResultMeta | null>(null);
+  const [confirmSection, setConfirmSection] = useState<DetailSectionKey | null>(null);
+  const [activeDetail, setActiveDetail] = useState<DetailSectionKey | null>(null);
+  const [detailResult, setDetailResult] = useState<DetailResult | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [detailCache, setDetailCache] = useState<Record<string, DetailResult>>({});
   const controllerRef = useRef<AbortController | null>(null);
+  const detailControllerRef = useRef<AbortController | null>(null);
+
+  const detailTitles: Record<DetailSectionKey, string> = {
+    generalInformation: 'ข้อมูลทั่วไปของยา',
+    mechanism: 'กลไกการออกฤทธิ์',
+    sideEffects: 'ผลข้างเคียงและสัญญาณอันตราย',
+    precautions: 'ข้อควรระวังสำคัญ',
+    interactions: 'ปฏิกิริยาระหว่างยา',
+    nursingConsiderations: 'ข้อพิจารณาสำหรับบุคลากรสุขภาพ',
+  };
+
+  function cacheKey(sectionKey: DetailSectionKey) {
+    return [meta?.query ?? query, meta?.generatedAt ?? '', language, audience, sectionKey].join('|');
+  }
+
+  function sectionPayload(sectionKey: DetailSectionKey) {
+    if (!report) return { summary: '', items: [], citationIds: [] };
+    if (sectionKey === 'sideEffects') {
+      return {
+        summary: language === 'th' ? 'ผลข้างเคียงที่พบบ่อยและอาการอันตรายที่ต้องประเมินอย่างเร่งด่วน' : 'Common adverse effects and serious warning signs requiring urgent assessment',
+        items: [
+          ...report.sideEffects.common.map((item) => `${language === 'th' ? 'พบบ่อย' : 'Common'}: ${item}`),
+          ...report.sideEffects.serious.map((item) => `${language === 'th' ? 'รุนแรง' : 'Serious'}: ${item}`),
+        ],
+        citationIds: report.sideEffects.citationIds,
+      };
+    }
+    return report[sectionKey];
+  }
+
+  function askForDetails(sectionKey: DetailSectionKey) {
+    setDetailError('');
+    setConfirmSection(sectionKey);
+  }
+
+  function closeDetail() {
+    detailControllerRef.current?.abort();
+    setActiveDetail(null);
+    setDetailLoading(false);
+    setDetailError('');
+    setDetailResult(null);
+  }
+
+  async function confirmDetails() {
+    if (!confirmSection || !report || !meta) return;
+    const sectionKey = confirmSection;
+    const key = cacheKey(sectionKey);
+    setConfirmSection(null);
+    setActiveDetail(sectionKey);
+    setDetailError('');
+
+    let cached = detailCache[key];
+    if (!cached) {
+      try {
+        const stored = window.sessionStorage.getItem(`drugbrief-detail:${key}`);
+        if (stored) cached = JSON.parse(stored) as DetailResult;
+      } catch {
+        // Session storage is best-effort; in-memory caching still works.
+      }
+    }
+    if (cached) {
+      setDetailResult({ ...cached, cached: true });
+      setDetailCache((current) => ({ ...current, [key]: cached as DetailResult }));
+      return;
+    }
+
+    const controller = new AbortController();
+    detailControllerRef.current = controller;
+    setDetailLoading(true);
+    setDetailResult(null);
+    try {
+      const response = await fetch('/api/drug/detail', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: meta.query,
+          language,
+          audience,
+          sectionKey,
+          section: sectionPayload(sectionKey),
+          sources: report.sources,
+        }),
+      });
+      const data = await response.json() as DetailResult & { error?: string };
+      if (!response.ok || !data.markdown) throw new Error(data.error || 'ไม่สามารถสร้างรายละเอียดได้');
+      const result = { markdown: data.markdown, cached: data.cached, provider: data.provider, model: data.model };
+      setDetailResult(result);
+      setDetailCache((current) => ({ ...current, [key]: result }));
+      try {
+        window.sessionStorage.setItem(`drugbrief-detail:${key}`, JSON.stringify(result));
+      } catch {
+        // Session storage is optional.
+      }
+    } catch (detailRequestError) {
+      if (detailRequestError instanceof Error && detailRequestError.name === 'AbortError') return;
+      setDetailError(detailRequestError instanceof Error ? detailRequestError.message : 'ไม่สามารถสร้างรายละเอียดได้');
+    } finally {
+      if (detailControllerRef.current === controller) setDetailLoading(false);
+    }
+  }
 
   async function runSearch(name = query) {
     const normalized = name.trim();
@@ -94,12 +219,17 @@ export default function DrugSearch() {
       return;
     }
     controllerRef.current?.abort();
+    detailControllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     setLoading(true);
     setError('');
     setReport(null);
     setMeta(null);
+    setConfirmSection(null);
+    setActiveDetail(null);
+    setDetailResult(null);
+    setDetailError('');
 
     try {
       const response = await fetch('/api/drug', {
@@ -190,23 +320,23 @@ export default function DrugSearch() {
             </aside>
           </header>
 
-          <div className="medical-warning"><span>!</span><p><b>ตรวจสอบก่อนนำไปใช้:</b> ข้อมูลนี้สร้างด้วย AI จากแหล่งอ้างอิง ใช้เพื่อช่วยค้นข้อมูลเท่านั้น ต้องตรวจฉลากผลิตภัณฑ์ คำสั่งยา และแนวทางของสถานพยาบาลทุกครั้ง</p></div>
+          <div className="medical-warning"><span>!</span><p><b>ตรวจสอบก่อนนำไปใช้:</b> {meta.searchedWeb ? "ข้อมูลนี้สร้างด้วย AI จากแหล่งอ้างอิง ใช้เพื่อช่วยค้นข้อมูลเท่านั้น" : "ข้อมูลนี้เป็นรายงานคงที่ที่จัดทำจากแหล่งอ้างอิง ใช้เพื่อช่วยค้นข้อมูลเท่านั้น"} ต้องตรวจฉลากผลิตภัณฑ์ คำสั่งยา และแนวทางของสถานพยาบาลทุกครั้ง</p></div>
 
           <div className="report-body">
-            <ReportSectionView number="01" eyebrow="GENERAL INFORMATION" title="ข้อมูลทั่วไปของยานี้" section={report.generalInformation} sources={report.sources} />
-            <ReportSectionView number="02" eyebrow="HOW IT WORKS" title="กลไกการออกฤทธิ์" section={report.mechanism} sources={report.sources} />
+            <ReportSectionView number="01" eyebrow="GENERAL INFORMATION" title="ข้อมูลทั่วไปของยานี้" sectionKey="generalInformation" section={report.generalInformation} sources={report.sources} onDetails={askForDetails} />
+            <ReportSectionView number="02" eyebrow="HOW IT WORKS" title="กลไกการออกฤทธิ์" sectionKey="mechanism" section={report.mechanism} sources={report.sources} onDetails={askForDetails} />
 
             <section className="report-section">
-              <div className="section-heading"><span>03</span><div><small>SIDE EFFECTS</small><h2>ผลข้างเคียงที่ควรสังเกต</h2></div></div>
+              <div className="section-heading"><span>03</span><div className="section-title"><small>SIDE EFFECTS</small><h2>ผลข้างเคียงที่ควรสังเกต</h2></div><button className="detail-trigger" type="button" onClick={() => askForDetails('sideEffects')}>ดูรายละเอียด <i>↗</i></button></div>
               <div className="effect-grid">
                 <div className="effect-box common-effect"><div><strong>พบบ่อย / ควรเฝ้าดู</strong><CitationPills ids={report.sideEffects.citationIds} sources={report.sources} /></div><ul>{report.sideEffects.common.map((item, index) => <li key={`common-${index}`}>{item}</li>)}</ul></div>
                 <div className="effect-box serious-effect"><div><strong>อาการอันตราย / ขอความช่วยเหลือ</strong><CitationPills ids={report.sideEffects.citationIds} sources={report.sources} /></div><ul>{report.sideEffects.serious.map((item, index) => <li key={`serious-${index}`}>{item}</li>)}</ul></div>
               </div>
             </section>
 
-            <ReportSectionView number="04" eyebrow="PRECAUTIONS" title="ข้อควรระวังสำคัญ" section={report.precautions} sources={report.sources} />
-            <ReportSectionView number="05" eyebrow="INTERACTIONS" title="ปฏิกิริยาระหว่างยาและสิ่งที่ต้องตรวจสอบ" section={report.interactions} sources={report.sources} />
-            {audience === 'professional' && <ReportSectionView number="06" eyebrow="FOR PRACTICE" title="ข้อพิจารณาสำหรับบุคลากรสุขภาพ" section={report.nursingConsiderations} sources={report.sources} />}
+            <ReportSectionView number="04" eyebrow="PRECAUTIONS" title="ข้อควรระวังสำคัญ" sectionKey="precautions" section={report.precautions} sources={report.sources} onDetails={askForDetails} />
+            <ReportSectionView number="05" eyebrow="INTERACTIONS" title="ปฏิกิริยาระหว่างยาและสิ่งที่ต้องตรวจสอบ" sectionKey="interactions" section={report.interactions} sources={report.sources} onDetails={askForDetails} />
+            {audience === 'professional' && <ReportSectionView number="06" eyebrow="FOR PRACTICE" title="ข้อพิจารณาสำหรับบุคลากรสุขภาพ" sectionKey="nursingConsiderations" section={report.nursingConsiderations} sources={report.sources} onDetails={askForDetails} />}
 
             {report.limitations && <aside className="limitations"><strong>ข้อจำกัดของรายงานนี้</strong><p>{report.limitations}</p></aside>}
 
@@ -219,6 +349,30 @@ export default function DrugSearch() {
           </div>
         </article>}
       </main>
+
+      {confirmSection && report && meta && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmSection(null); }}>
+        <section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-detail-title">
+          <button className="modal-close" type="button" onClick={() => setConfirmSection(null)} aria-label="ปิด">×</button>
+          <span className="dialog-icon">i</span>
+          <p className="dialog-kicker">FULL DETAIL</p>
+          <h2 id="confirm-detail-title">ต้องการดูรายละเอียดหัวข้อนี้หรือไม่?</h2>
+          <p>ระบบจะขยายหัวข้อ “{detailTitles[confirmSection]}” โดยใช้เฉพาะหลักฐานที่รวบรวมไว้แล้ว และจะไม่ค้นเว็บเพิ่ม</p>
+          <div className="token-note"><strong>{detailCache[cacheKey(confirmSection)] ? 'มีข้อมูลในแคชแล้ว' : meta.searchedWeb ? 'ครั้งแรกอาจใช้โทเคนเพิ่มเติม' : 'รายงานคงที่ ไม่เรียก AI'}</strong><span>เมื่อเปิดซ้ำ ระบบจะใช้ข้อมูลที่แคชไว้โดยไม่สร้างใหม่</span></div>
+          <div className="dialog-actions"><button type="button" className="secondary-action" onClick={() => setConfirmSection(null)}>ยกเลิก</button><button type="button" className="primary-action" onClick={() => void confirmDetails()}>ยืนยัน ดูรายละเอียด</button></div>
+        </section>
+      </div>}
+
+      {activeDetail && <div className="modal-backdrop detail-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetail(); }}>
+        <section className="detail-dialog" role="dialog" aria-modal="true" aria-labelledby="detail-dialog-title">
+          <header className="detail-dialog-header"><div><p>FULL DETAIL · MARKDOWN</p><h2 id="detail-dialog-title">{detailTitles[activeDetail]}</h2>{report && <span>{report.canonicalName}</span>}</div><button className="modal-close" type="button" onClick={closeDetail} aria-label="ปิด">×</button></header>
+          <div className="detail-dialog-body">
+            {detailLoading && <div className="detail-loading" aria-live="polite"><div className="loader-ring" /><strong>กำลังขยายรายละเอียดจากหลักฐานเดิม...</strong><p>ไม่มีการค้นเว็บเพิ่มเติม</p></div>}
+            {detailError && <div className="detail-error" role="alert"><strong>ยังสร้างรายละเอียดไม่ได้</strong><p>{detailError}</p><button type="button" onClick={() => { setActiveDetail(null); setConfirmSection(activeDetail); }}>ลองอีกครั้ง</button></div>}
+            {detailResult && <DetailMarkdown content={detailResult.markdown} />}
+          </div>
+          {detailResult && <footer className="detail-dialog-footer"><span>{detailResult.cached ? 'ใช้ข้อมูลที่แคชไว้' : 'สร้างครั้งแรกและบันทึกในแคชแล้ว'}</span><small>{detailResult.provider} · {detailResult.model}</small></footer>}
+        </section>
+      </div>}
 
       <footer className="app-footer"><strong>DrugBrief</strong><p>เครื่องมือช่วยค้นข้อมูล ไม่แทนคำสั่งแพทย์ เอกสารกำกับยา หรือการประเมินของเภสัชกร</p></footer>
     </div>

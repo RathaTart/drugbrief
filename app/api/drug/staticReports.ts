@@ -1,4 +1,5 @@
 type Language = 'th' | 'en';
+export type DetailSectionKey = 'generalInformation' | 'mechanism' | 'sideEffects' | 'precautions' | 'interactions' | 'nursingConsiderations';
 
 type Source = {
   id: string;
@@ -288,4 +289,58 @@ export function getStaticDrugReport(query: string, language: Language) {
       ? paracetamol(language)
       : amoxicillin(language);
   return { report, reviewedAt: REVIEWED_AT };
+}
+
+export function getStaticDrugDetail(query: string, language: Language, sectionKey: DetailSectionKey) {
+  const result = getStaticDrugReport(query, language);
+  if (!result) return null;
+  const { report } = result;
+  const th = language === 'th';
+  const titles: Record<DetailSectionKey, string> = th ? {
+    generalInformation: 'ข้อมูลทั่วไปของยา',
+    mechanism: 'กลไกการออกฤทธิ์',
+    sideEffects: 'ผลข้างเคียงและสัญญาณอันตราย',
+    precautions: 'ข้อควรระวังสำคัญ',
+    interactions: 'ปฏิกิริยาระหว่างยาและสิ่งที่ต้องตรวจสอบ',
+    nursingConsiderations: 'ข้อพิจารณาสำหรับบุคลากรสุขภาพ',
+  } : {
+    generalInformation: 'General drug information',
+    mechanism: 'Mechanism of action',
+    sideEffects: 'Adverse effects and urgent warning signs',
+    precautions: 'Important precautions',
+    interactions: 'Interactions and checks',
+    nursingConsiderations: 'Healthcare practice considerations',
+  };
+
+  let summary = '';
+  let items: string[] = [];
+  let citationIds: string[] = [];
+  if (sectionKey === 'sideEffects') {
+    summary = th
+      ? 'แยกอาการที่ควรเฝ้าดูออกจากอาการรุนแรงที่ต้องประเมินหรือขอความช่วยเหลือทันที'
+      : 'Distinguish effects to monitor from serious symptoms requiring urgent assessment.';
+    items = [
+      ...(th ? ['**พบบ่อย / ควรเฝ้าดู**'] : ['**Common / monitor**']),
+      ...report.sideEffects.common,
+      ...(th ? ['**อาการอันตราย**'] : ['**Serious warning signs**']),
+      ...report.sideEffects.serious,
+    ];
+    citationIds = report.sideEffects.citationIds;
+  } else {
+    const section = report[sectionKey];
+    summary = section.summary;
+    items = section.items;
+    citationIds = section.citationIds;
+  }
+
+  const evidence = report.sources
+    .filter((source) => citationIds.includes(source.id))
+    .map((source) => `### [${source.id} - ${source.title}](${source.url})\n${source.excerpt}`)
+    .join('\n\n');
+  const points = items.length ? items.map((item) => `- ${item}`).join('\n') : (th ? '- ไม่มีหัวข้อย่อยเพิ่มเติมจากหลักฐานที่คัดไว้' : '- No additional subpoints are available in the curated evidence.');
+  const safety = th
+    ? 'ข้อมูลนี้เป็นรายงานคงที่เพื่อช่วยค้นข้อมูล ไม่ใช้แทนคำสั่งยา ฉลากผลิตภัณฑ์ แนวทางสถานพยาบาล หรือการประเมินของผู้เชี่ยวชาญ'
+    : 'This fixed report supports information retrieval and does not replace an authorized order, product label, local protocol, or professional assessment.';
+
+  return `# ${titles[sectionKey]}\n\n> ${summary}\n\n## ${th ? 'ประเด็นสำคัญ' : 'Key points'}\n\n${points}\n\n## ${th ? 'หลักฐานที่ใช้' : 'Evidence used'}\n\n${evidence}\n\n## ${th ? 'ขอบเขตความปลอดภัย' : 'Safety boundary'}\n\n${safety}`;
 }

@@ -753,7 +753,7 @@ export async function POST(request: Request) {
     return json({
       report: staticResult.report,
       meta: {
-        query: staticResult.report.canonicalName,
+        query,
         generatedAt: staticResult.reviewedAt,
         model: 'GPT-5.6 curated snapshot',
         provider: 'DrugBrief static library',
