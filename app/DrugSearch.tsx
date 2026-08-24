@@ -31,7 +31,7 @@ type ResultMeta = {
   usage?: { promptTokens: number; completionTokens: number; reasoningTokens: number; totalTokens: number; webSearchRequests: number; costUsd: number | null };
 };
 type DetailSectionKey = 'generalInformation' | 'mechanism' | 'sideEffects' | 'precautions' | 'interactions' | 'nursingConsiderations';
-type DetailResult = { markdown: string; cached: boolean; provider: string; model: string };
+type DetailResult = { markdown: string; cached: boolean; provider: string; model: string; searchedWeb?: boolean };
 
 const examples = ['Ceftriaxone', 'Paracetamol', 'Amoxicillin'];
 
@@ -122,7 +122,7 @@ export default function DrugSearch() {
   };
 
   function cacheKey(sectionKey: DetailSectionKey) {
-    return [meta?.query ?? query, meta?.generatedAt ?? '', language, audience, sectionKey].join('|');
+    return ['focused-search-v1', meta?.query ?? query, meta?.generatedAt ?? '', language, audience, sectionKey].join('|');
   }
 
   function sectionPayload(sectionKey: DetailSectionKey) {
@@ -196,7 +196,7 @@ export default function DrugSearch() {
       });
       const data = await response.json() as DetailResult & { error?: string };
       if (!response.ok || !data.markdown) throw new Error(data.error || 'ไม่สามารถสร้างรายละเอียดได้');
-      const result = { markdown: data.markdown, cached: data.cached, provider: data.provider, model: data.model };
+      const result = { markdown: data.markdown, cached: data.cached, provider: data.provider, model: data.model, searchedWeb: data.searchedWeb };
       setDetailResult(result);
       setDetailCache((current) => ({ ...current, [key]: result }));
       try {
@@ -356,8 +356,8 @@ export default function DrugSearch() {
           <span className="dialog-icon">i</span>
           <p className="dialog-kicker">FULL DETAIL</p>
           <h2 id="confirm-detail-title">ต้องการดูรายละเอียดหัวข้อนี้หรือไม่?</h2>
-          <p>ระบบจะขยายหัวข้อ “{detailTitles[confirmSection]}” โดยใช้เฉพาะหลักฐานที่รวบรวมไว้แล้ว และจะไม่ค้นเว็บเพิ่ม</p>
-          <div className="token-note"><strong>{detailCache[cacheKey(confirmSection)] ? 'มีข้อมูลในแคชแล้ว' : meta.searchedWeb ? 'ครั้งแรกอาจใช้โทเคนเพิ่มเติม' : 'รายงานคงที่ ไม่เรียก AI'}</strong><span>เมื่อเปิดซ้ำ ระบบจะใช้ข้อมูลที่แคชไว้โดยไม่สร้างใหม่</span></div>
+          <p>ระบบจะค้นข้อมูลเพิ่มเติมเฉพาะหัวข้อ “{detailTitles[confirmSection]}” จากแหล่งที่เชื่อถือได้ แล้วสรุปเป็น Markdown พร้อมลิงก์อ้างอิง</p>
+          <div className="token-note"><strong>{detailCache[cacheKey(confirmSection)] ? 'มีข้อมูลในแคชแล้ว' : 'ครั้งแรกจะค้นข้อมูลเพิ่มและใช้โทเคน'}</strong><span>ผลลัพธ์จะบันทึกในแคชของเว็บไซต์ เมื่อเปิดซ้ำจะไม่ค้นหรือสร้างใหม่</span></div>
           <div className="dialog-actions"><button type="button" className="secondary-action" onClick={() => setConfirmSection(null)}>ยกเลิก</button><button type="button" className="primary-action" onClick={() => void confirmDetails()}>ยืนยัน ดูรายละเอียด</button></div>
         </section>
       </div>}
@@ -366,11 +366,11 @@ export default function DrugSearch() {
         <section className="detail-dialog" role="dialog" aria-modal="true" aria-labelledby="detail-dialog-title">
           <header className="detail-dialog-header"><div><p>FULL DETAIL · MARKDOWN</p><h2 id="detail-dialog-title">{detailTitles[activeDetail]}</h2>{report && <span>{report.canonicalName}</span>}</div><button className="modal-close" type="button" onClick={closeDetail} aria-label="ปิด">×</button></header>
           <div className="detail-dialog-body">
-            {detailLoading && <div className="detail-loading" aria-live="polite"><div className="loader-ring" /><strong>กำลังขยายรายละเอียดจากหลักฐานเดิม...</strong><p>ไม่มีการค้นเว็บเพิ่มเติม</p></div>}
+            {detailLoading && <div className="detail-loading" aria-live="polite"><div className="loader-ring" /><strong>กำลังค้นและสรุปรายละเอียดหัวข้อนี้...</strong><p>ค้นเฉพาะแหล่งข้อมูลทางการและแหล่งสุขภาพที่เชื่อถือได้</p></div>}
             {detailError && <div className="detail-error" role="alert"><strong>ยังสร้างรายละเอียดไม่ได้</strong><p>{detailError}</p><button type="button" onClick={() => { setActiveDetail(null); setConfirmSection(activeDetail); }}>ลองอีกครั้ง</button></div>}
             {detailResult && <DetailMarkdown content={detailResult.markdown} />}
           </div>
-          {detailResult && <footer className="detail-dialog-footer"><span>{detailResult.cached ? 'ใช้ข้อมูลที่แคชไว้' : 'สร้างครั้งแรกและบันทึกในแคชแล้ว'}</span><small>{detailResult.provider} · {detailResult.model}</small></footer>}
+          {detailResult && <footer className="detail-dialog-footer"><span>{detailResult.cached ? 'ใช้ข้อมูลจากแคชของเว็บไซต์' : 'ค้นใหม่และบันทึกในแคชของเว็บไซต์แล้ว'}</span><small>{detailResult.provider} · {detailResult.model}</small></footer>}
         </section>
       </div>}
 
