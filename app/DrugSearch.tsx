@@ -122,7 +122,7 @@ export default function DrugSearch() {
   };
 
   function cacheKey(sectionKey: DetailSectionKey) {
-    return ['focused-search-v1', meta?.query ?? query, meta?.generatedAt ?? '', language, audience, sectionKey].join('|');
+    return ['static-three-v1', meta?.query ?? query, meta?.generatedAt ?? '', language, audience, sectionKey].join('|');
   }
 
   function sectionPayload(sectionKey: DetailSectionKey) {
@@ -356,8 +356,8 @@ export default function DrugSearch() {
           <span className="dialog-icon">i</span>
           <p className="dialog-kicker">FULL DETAIL</p>
           <h2 id="confirm-detail-title">ต้องการดูรายละเอียดหัวข้อนี้หรือไม่?</h2>
-          <p>ระบบจะค้นข้อมูลเพิ่มเติมเฉพาะหัวข้อ “{detailTitles[confirmSection]}” จากแหล่งที่เชื่อถือได้ แล้วสรุปเป็น Markdown พร้อมลิงก์อ้างอิง</p>
-          <div className="token-note"><strong>{detailCache[cacheKey(confirmSection)] ? 'มีข้อมูลในแคชแล้ว' : 'ครั้งแรกจะค้นข้อมูลเพิ่มและใช้โทเคน'}</strong><span>ผลลัพธ์จะบันทึกในแคชของเว็บไซต์ เมื่อเปิดซ้ำจะไม่ค้นหรือสร้างใหม่</span></div>
+          <p>{meta.searchedWeb ? `ระบบจะค้นข้อมูลเพิ่มเติมเฉพาะหัวข้อ “${detailTitles[confirmSection]}” จากแหล่งที่เชื่อถือได้ แล้วสรุปเป็น Markdown พร้อมลิงก์อ้างอิง` : `ระบบจะแสดงรายละเอียดคงที่ของหัวข้อ “${detailTitles[confirmSection]}” จากชุดข้อมูลที่จัดเตรียมไว้`}</p>
+          <div className="token-note"><strong>{detailCache[cacheKey(confirmSection)] ? 'มีข้อมูลในแคชแล้ว' : meta.searchedWeb ? 'ครั้งแรกจะค้นข้อมูลเพิ่มและใช้โทเคน' : 'รายละเอียดคงที่ ไม่เรียก AI และไม่ใช้โทเคน'}</strong><span>{meta.searchedWeb ? 'ผลลัพธ์จะบันทึกในแคชของเว็บไซต์ เมื่อเปิดซ้ำจะไม่ค้นหรือสร้างใหม่' : 'Ceftriaxone, Paracetamol และ Amoxicillin ใช้รายละเอียดเดิมทุกครั้ง'}</span></div>
           <div className="dialog-actions"><button type="button" className="secondary-action" onClick={() => setConfirmSection(null)}>ยกเลิก</button><button type="button" className="primary-action" onClick={() => void confirmDetails()}>ยืนยัน ดูรายละเอียด</button></div>
         </section>
       </div>}
@@ -370,7 +370,7 @@ export default function DrugSearch() {
             {detailError && <div className="detail-error" role="alert"><strong>ยังสร้างรายละเอียดไม่ได้</strong><p>{detailError}</p><button type="button" onClick={() => { setActiveDetail(null); setConfirmSection(activeDetail); }}>ลองอีกครั้ง</button></div>}
             {detailResult && <DetailMarkdown content={detailResult.markdown} />}
           </div>
-          {detailResult && <footer className="detail-dialog-footer"><span>{detailResult.cached ? 'ใช้ข้อมูลจากแคชของเว็บไซต์' : 'ค้นใหม่และบันทึกในแคชของเว็บไซต์แล้ว'}</span><small>{detailResult.provider} · {detailResult.model}</small></footer>}
+          {detailResult && <footer className="detail-dialog-footer"><span>{detailResult.provider === 'DrugBrief static library' ? 'รายละเอียดคงที่ · ไม่เรียก AI' : detailResult.cached ? 'ใช้ข้อมูลจากแคชของเว็บไซต์' : 'ค้นใหม่และบันทึกในแคชของเว็บไซต์แล้ว'}</span><small>{detailResult.provider} · {detailResult.model}</small></footer>}
         </section>
       </div>}
 

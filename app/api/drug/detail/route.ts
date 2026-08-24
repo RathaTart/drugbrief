@@ -1,5 +1,6 @@
 import { readDrugDetail, writeDrugDetail } from '../../../../db/detailCache';
 import type { StoredDrugDetail } from '../../../../db/detailCache';
+import { getStaticDrugDetail } from '../staticReports';
 import type { DetailSectionKey } from '../staticReports';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -320,6 +321,18 @@ export async function POST(request: Request) {
   const audience = body.audience === 'public' ? 'public' : 'professional';
   const sectionKey = cleanText(body.sectionKey, 40) as DetailSectionKey;
   if (query.length < 2 || !SECTION_KEYS.has(sectionKey)) return json({ error: 'หัวข้อหรือชื่อยาไม่ถูกต้อง' }, 400);
+
+  const staticMarkdown = getStaticDrugDetail(query, language, sectionKey);
+  if (staticMarkdown) {
+    return json({
+      markdown: staticMarkdown,
+      cached: true,
+      searchedWeb: false,
+      provider: 'DrugBrief static library',
+      model: 'GPT-5.6 curated snapshot',
+      sources: [],
+    });
+  }
 
   const section = body.section && typeof body.section === 'object' ? body.section as Record<string, unknown> : {};
   const summary = cleanText(section.summary, 2200);
