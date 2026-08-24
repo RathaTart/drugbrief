@@ -789,7 +789,7 @@ export async function POST(request: Request) {
     }
     const report = result.report;
 
-    if (!report.canonicalName || !report.overview || report.sources.length < 2 || !hasCompleteCitations(report)) {
+    if (!report.canonicalName || !report.overview || report.sources.length < 3 || !hasCompleteCitations(report)) {
       console.warn('Drug report rejected by validation:', {
         provider: result.provider,
         canonicalName: Boolean(report.canonicalName),
@@ -797,7 +797,7 @@ export async function POST(request: Request) {
         sources: report.sources.length,
         completeCitations: hasCompleteCitations(report),
       });
-      return json({ error: 'พบแหล่งข้อมูลที่ตรงกับยานี้ไม่ถึง 2 แหล่ง หรือหลักฐานยังไม่ครอบคลุม กรุณาลองชื่อสามัญของยา' }, 422);
+      return json({ error: 'พบแหล่งข้อมูลที่ตรงกับยานี้ไม่ถึง 3 แหล่ง หรือหลักฐานยังไม่ครอบคลุม กรุณาลองชื่อสามัญของยา' }, 422);
     }
 
     return json({
