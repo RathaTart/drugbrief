@@ -45,7 +45,7 @@ function normalizeSourceMarkdown(value: string) {
 function SourceMarkdown({ content }: { content: string }) {
   return (
     <blockquote className="source-excerpt">
-      <b className="source-excerpt-label">ข้อความที่ใช้อ้างอิง</b>
+      <b className="source-excerpt-label">หลักฐานที่ใช้สรุป</b>
       <div className="source-markdown">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
@@ -178,7 +178,7 @@ export default function DrugSearch() {
         </section>}
 
         {report && meta && <article className="report-wrap" id="report">
-          <div className="report-toolbar"><a href="#top">← ค้นหายาอื่น</a><span><i /> ค้นเว็บแล้ว · {new Date(meta.generatedAt).toLocaleString(language === 'th' ? 'th-TH' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' })}</span></div>
+          <div className="report-toolbar"><a href="#top">← ค้นหายาอื่น</a><span><i /> {meta.searchedWeb ? 'ค้นเว็บและตรวจความเกี่ยวข้องแล้ว' : 'รายงานคงที่ · ไม่เรียก AI'} · {new Date(meta.generatedAt).toLocaleString(language === 'th' ? 'th-TH' : 'en-US', { dateStyle: 'medium' })}</span></div>
 
           <header className="report-hero">
             <div><p className="report-kicker">DRUG REPORT · {audience === 'professional' ? 'HEALTHCARE' : 'PUBLIC'}</p><h1>{report.canonicalName}</h1>{report.thaiName && <p className="report-thai">{report.thaiName}</p>}<p className="report-overview">{report.overview} <CitationPills ids={report.generalInformation.citationIds} sources={report.sources} /></p>{report.alternateNames.length > 0 && <p className="aliases"><b>ชื่ออื่น:</b> {report.alternateNames.join(', ')}</p>}</div>
@@ -211,7 +211,7 @@ export default function DrugSearch() {
             {report.limitations && <aside className="limitations"><strong>ข้อจำกัดของรายงานนี้</strong><p>{report.limitations}</p></aside>}
 
             <section className="source-section">
-              <div className="source-heading"><small>REFERENCES &amp; EVIDENCE</small><h2>แหล่งข้อมูลและข้อความสนับสนุน</h2><p>เลขอ้างอิงในรายงานจะพามาที่ข้อความจากผลการค้นหา กรุณาเปิดต้นฉบับเพื่อตรวจสอบบริบทเต็มก่อนใช้งาน</p></div>
+              <div className="source-heading"><small>REFERENCES &amp; EVIDENCE</small><h2>แหล่งข้อมูลและหลักฐานสนับสนุน</h2><p>แสดงเฉพาะแหล่งที่ตรงกับชื่อยาหรือตัวยาสำคัญ กรุณาเปิดต้นฉบับเพื่อตรวจสอบบริบทเต็มก่อนใช้งาน</p></div>
               <ol>{report.sources.map((source, index) => <li key={source.id} id={`source-${source.id}`}><span>{index + 1}</span><div><strong>{source.title}</strong><small>{source.publisher}</small>{source.excerpt && <SourceMarkdown content={source.excerpt} />}</div><a href={source.url} target="_blank" rel="noreferrer">เปิดต้นฉบับ ↗</a></li>)}</ol>
             </section>
 
