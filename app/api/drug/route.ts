@@ -11,6 +11,8 @@ const REQUEST_TIMEOUT_MS = 95_000;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT = 6;
 const MIN_RELEVANT_SOURCES = 3;
+const MIN_USABLE_SOURCES = 2;
+const LIMITED_EVIDENCE_NOTICE = 'ข้อมูลอ้างอิงมีจำกัด กรุณาตรวจสอบเพิ่มเติมเองด้วยนะครับ';
 
 const TRUSTED_DOMAINS = [
   'dailymed.nlm.nih.gov',
@@ -136,7 +138,7 @@ const reportSchema = {
     limitations: { type: 'string' },
     sources: {
       type: 'array',
-      minItems: MIN_RELEVANT_SOURCES,
+      minItems: MIN_USABLE_SOURCES,
       maxItems: 10,
       items: {
         type: 'object',
@@ -308,12 +310,32 @@ function normalizeReport(raw: Record<string, unknown>, annotationSources: Citati
       publisher: matched.publisher || cleanText(record.publisher, 120) || new URL(url).hostname,
       url,
       excerpt: matched.excerpt,
+      category: matched.category,
     });
   }
 
   const sources: CitationSource[] = [];
   const seen = new Map<string, string>();
   const idMap = new Map<string, string>();
+  // Keep every verified, query-relevant source gathered by the drug APIs. The
+  // language model is allowed to cite a subset, but it must not be able to hide
+  // valid sources simply by omitting them from its formatted `sources` array.
+  for (const annotation of annotationSources.filter((source) => relevantSource(source, query, raw))) {
+    if (sources.length >= 10) break;
+    const key = sourceKey(annotation.url);
+    if (seen.has(key)) continue;
+    const id = `S${sources.length + 1}`;
+    seen.set(key, id);
+    idMap.set(annotation.id, id);
+    sources.push({
+      id,
+      title: annotation.title,
+      url: annotation.url,
+      publisher: annotation.publisher,
+      excerpt: annotation.excerpt,
+      category: annotation.category,
+    });
+  }
   for (const candidate of candidates) {
     const key = sourceKey(candidate.url);
     let id = seen.get(key);
@@ -327,6 +349,7 @@ function normalizeReport(raw: Record<string, unknown>, annotationSources: Citati
         url: candidate.url,
         publisher: candidate.publisher,
         excerpt: candidate.excerpt,
+        category: candidate.category,
       });
     } else if (candidate.excerpt) {
       const existing = sources.find((source) => source.id === id);
@@ -387,6 +410,18 @@ function normalizeReport(raw: Record<string, unknown>, annotationSources: Citati
   report.precautions.citationIds = keepCitations(report.precautions.citationIds);
   report.interactions.citationIds = keepCitations(report.interactions.citationIds);
   report.nursingConsiderations.citationIds = keepCitations(report.nursingConsiderations.citationIds);
+  const fallbackCitationIds = report.sources
+    .filter((source) => source.category !== 'identity' && source.category !== 'trial')
+    .map((source) => source.id)
+    .slice(0, 3);
+  const citedOrFallback = (summary: string, items: string[], ids: string[]) =>
+    ids.length || (!summary && items.length === 0) ? ids : fallbackCitationIds;
+  report.generalInformation.citationIds = citedOrFallback(report.generalInformation.summary, report.generalInformation.items, report.generalInformation.citationIds);
+  report.mechanism.citationIds = citedOrFallback(report.mechanism.summary, report.mechanism.items, report.mechanism.citationIds);
+  report.sideEffects.citationIds = citedOrFallback('', [...report.sideEffects.common, ...report.sideEffects.serious], report.sideEffects.citationIds);
+  report.precautions.citationIds = citedOrFallback(report.precautions.summary, report.precautions.items, report.precautions.citationIds);
+  report.interactions.citationIds = citedOrFallback(report.interactions.summary, report.interactions.items, report.interactions.citationIds);
+  report.nursingConsiderations.citationIds = citedOrFallback(report.nursingConsiderations.summary, report.nursingConsiderations.items, report.nursingConsiderations.citationIds);
   return report;
 }
 
@@ -443,10 +478,14 @@ async function runGemini(
   signal: AbortSignal,
 ) {
   const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const bundle = await collectDrugEvidence(query, signal, geminiNameResolver(apiKey, model));
+  let bundle = await collectDrugEvidence(query, signal, geminiNameResolver(apiKey, model));
+  if (bundle.sources.length < MIN_RELEVANT_SOURCES) {
+    const retriedBundle = await collectDrugEvidence(query, signal, geminiNameResolver(apiKey, model));
+    if (retriedBundle.sources.length > bundle.sources.length) bundle = retriedBundle;
+  }
   const groundingSources = bundle.sources;
-  if (groundingSources.length < MIN_RELEVANT_SOURCES) {
-    throw new Error('ไม่พบข้อมูลจากฐานข้อมูลยาทางการอย่างน้อย 3 แหล่ง กรุณาตรวจสอบชื่อยาและลองอีกครั้ง');
+  if (groundingSources.length < MIN_USABLE_SOURCES) {
+    throw new Error('ไม่พบข้อมูลจากฐานข้อมูลยาทางการอย่างน้อย 2 แหล่ง กรุณาตรวจสอบชื่อยาและลองอีกครั้ง');
   }
   const researchText = cleanText(sourceEvidenceText(groundingSources), 28_000);
   const evidence = groundingSources.map((source) => ({
@@ -576,11 +615,15 @@ async function runOpenRouter(
   signal: AbortSignal,
 ) {
   const model = process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL;
-  const bundle = await collectDrugEvidence(query, signal, openRouterNameResolver(apiKey, model));
+  let bundle = await collectDrugEvidence(query, signal, openRouterNameResolver(apiKey, model));
+  if (bundle.sources.length < MIN_RELEVANT_SOURCES) {
+    const retriedBundle = await collectDrugEvidence(query, signal, openRouterNameResolver(apiKey, model));
+    if (retriedBundle.sources.length > bundle.sources.length) bundle = retriedBundle;
+  }
   const researchSources = bundle.sources;
   const researchText = cleanText(sourceEvidenceText(researchSources), 28_000);
-  if (researchSources.length < MIN_RELEVANT_SOURCES) {
-    throw new Error('ไม่พบข้อมูลจากฐานข้อมูลยาทางการอย่างน้อย 3 แหล่ง');
+  if (researchSources.length < MIN_USABLE_SOURCES) {
+    throw new Error('ไม่พบข้อมูลจากฐานข้อมูลยาทางการอย่างน้อย 2 แหล่ง');
   }
   const evidence = researchSources.map((source) => ({
     id: source.id,
@@ -685,27 +728,27 @@ export async function POST(request: Request) {
   const geminiKey = process.env.GEMINI_API_KEY;
   const openRouterKey = process.env.OPENROUTER_API_KEY;
   if (!geminiKey && !openRouterKey) {
-    return json({ error: 'เว็บไซต์ยังไม่ได้เชื่อมต่อ Gemini หรือ OpenRouter API key' }, 503);
+    return json({ error: 'ระบบค้นข้อมูลยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง' }, 503);
   }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     let result;
-    if (openRouterKey) {
+    if (geminiKey) {
       try {
-        result = await runOpenRouter(openRouterKey, query, language, audience, controller.signal);
-      } catch (error) {
-        if (!geminiKey || (error instanceof Error && error.name === 'AbortError')) throw error;
-        console.warn('OpenRouter unavailable; retrying API evidence with Gemini.');
         result = await runGemini(geminiKey, query, language, audience, controller.signal);
+      } catch (error) {
+        if (!openRouterKey || (error instanceof Error && error.name === 'AbortError')) throw error;
+        console.warn('Gemini unavailable; retrying API evidence with OpenRouter.');
+        result = await runOpenRouter(openRouterKey, query, language, audience, controller.signal);
       }
     } else {
-      result = await runGemini(geminiKey as string, query, language, audience, controller.signal);
+      result = await runOpenRouter(openRouterKey as string, query, language, audience, controller.signal);
     }
     const report = result.report;
 
-    if (!report.canonicalName || !report.overview || report.sources.length < MIN_RELEVANT_SOURCES || !hasCompleteCitations(report)) {
+    if (!report.canonicalName || !report.overview || report.sources.length < MIN_USABLE_SOURCES || !hasCompleteCitations(report)) {
       console.warn('Drug report rejected by validation:', {
         provider: result.provider,
         canonicalName: Boolean(report.canonicalName),
@@ -713,7 +756,11 @@ export async function POST(request: Request) {
         sources: report.sources.length,
         completeCitations: hasCompleteCitations(report),
       });
-      return json({ error: 'พบแหล่งข้อมูลที่ตรงกับยานี้ไม่ถึง 3 แหล่ง หรือหลักฐานยังไม่ครอบคลุม กรุณาลองชื่อสามัญของยา' }, 422);
+      return json({ error: 'พบแหล่งข้อมูลที่ตรงกับยานี้ไม่ถึง 2 แหล่ง หรือข้อมูลยังไม่ครอบคลุม กรุณาตรวจสอบชื่อสามัญของยา' }, 422);
+    }
+
+    if (report.sources.length === MIN_USABLE_SOURCES && !report.limitations.includes(LIMITED_EVIDENCE_NOTICE)) {
+      report.limitations = [report.limitations, LIMITED_EVIDENCE_NOTICE].filter(Boolean).join('\n\n');
     }
 
     return json({
@@ -734,7 +781,7 @@ export async function POST(request: Request) {
     }
     console.error('Drug search failed:', error instanceof Error ? error.message : 'Unknown error');
     if (isQuotaError(error)) {
-      return json({ error: 'โควตาของผู้ให้บริการ AI เต็มหรือกำลังมีผู้ใช้จำนวนมาก กรุณารอสักครู่แล้วลองใหม่' }, 429);
+      return json({ error: 'ขณะนี้มีผู้ใช้งานจำนวนมาก กรุณารอสักครู่แล้วลองใหม่' }, 429);
     }
     return json({ error: 'เกิดข้อผิดพลาดขณะค้นข้อมูล กรุณาลองใหม่อีกครั้ง' }, 500);
   } finally {

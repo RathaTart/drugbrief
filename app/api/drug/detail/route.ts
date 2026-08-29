@@ -304,21 +304,21 @@ export async function POST(request: Request) {
 
   const openRouterKey = process.env.OPENROUTER_API_KEY;
   const geminiKey = process.env.GEMINI_API_KEY;
-  if (!openRouterKey && !geminiKey) return json({ error: 'เว็บไซต์ยังไม่ได้เชื่อมต่อผู้ให้บริการ AI' }, 503);
+  if (!openRouterKey && !geminiKey) return json({ error: 'ระบบค้นข้อมูลยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง' }, 503);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const input: DetailInput = { query, language, audience, sectionKey, summary, items };
   try {
     let result;
-    if (openRouterKey) {
+    if (geminiKey) {
       try {
-        result = await runOpenRouterApis(input, existingSources, openRouterKey, controller.signal);
-      } catch (error) {
-        if (!geminiKey || (error instanceof Error && error.name === 'AbortError')) throw error;
         result = await runGeminiApis(input, existingSources, geminiKey, controller.signal);
+      } catch (error) {
+        if (!openRouterKey || (error instanceof Error && error.name === 'AbortError')) throw error;
+        result = await runOpenRouterApis(input, existingSources, openRouterKey, controller.signal);
       }
     } else {
-      result = await runGeminiApis(input, existingSources, geminiKey as string, controller.signal);
+      result = await runOpenRouterApis(input, existingSources, openRouterKey as string, controller.signal);
     }
     const detail: StoredDrugDetail = {
       markdown: result.markdown,
@@ -338,7 +338,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') return json({ error: 'ค้นและสร้างรายละเอียดนานเกินไป กรุณาลองใหม่' }, 504);
     console.error('Focused drug detail failed:', error instanceof Error ? error.message : 'Unknown error');
-    return json({ error: quotaLike(error) ? 'โควตาผู้ให้บริการ AI ไม่เพียงพอ กรุณาลองใหม่ภายหลัง' : 'ไม่สามารถค้นรายละเอียดได้ กรุณาลองใหม่' }, quotaLike(error) ? 429 : 500);
+    return json({ error: quotaLike(error) ? 'ขณะนี้มีผู้ใช้งานจำนวนมาก กรุณาลองใหม่ภายหลัง' : 'ไม่สามารถค้นรายละเอียดได้ กรุณาลองใหม่' }, quotaLike(error) ? 429 : 500);
   } finally {
     clearTimeout(timeout);
   }

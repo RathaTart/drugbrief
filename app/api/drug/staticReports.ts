@@ -108,7 +108,7 @@ function ceftriaxone(language: Language): StaticDrugReport {
       items: th ? ['ประเมินอาการแพ้ระหว่างและหลังให้ยา', 'ติดตามอาการท้องเสียรุนแรงและผลตรวจเลือดตามแผน', 'ใช้วิธีผสม ความเข้มข้น และอัตราให้ยาตามฉลากและแนวทางสถานพยาบาล'] : ['Observe for hypersensitivity during and after administration.', 'Monitor for severe diarrhea and ordered laboratory parameters.', 'Use product-specific dilution, concentration, and administration guidance.'],
       citationIds: ['S1', 'S2', 'S3'],
     },
-    limitations: th ? 'รายงานคงที่นี้ไม่ระบุขนาดยาเฉพาะบุคคล วิธีผสมของแต่ละผลิตภัณฑ์ หรือการปรับยาตามการทำงานของอวัยวะ' : 'This fixed report does not provide patient-specific dosing, product-specific preparation, or organ-function dose adjustment.',
+    limitations: th ? 'ข้อมูลนี้ไม่ระบุขนาดยาเฉพาะบุคคล วิธีผสมของแต่ละผลิตภัณฑ์ หรือการปรับยาตามการทำงานของอวัยวะ' : 'This information does not provide patient-specific dosing, product-specific preparation, or organ-function dose adjustment.',
     sources,
   };
 }
@@ -550,7 +550,7 @@ ${bullets(th ? [
     .map((source) => `### [${source.id} - ${source.title}](${source.url})\n${source.excerpt}`)
     .join('\n\n');
   const safety = th
-    ? `${report.limitations}\n\nข้อมูลนี้เป็นรายงานคงที่เพื่อช่วยค้นข้อมูล ไม่ใช้แทนคำสั่งยา ฉลากผลิตภัณฑ์ แนวทางสถานพยาบาล หรือการประเมินของผู้เชี่ยวชาญ`
+    ? `${report.limitations}\n\nข้อมูลนี้ช่วยให้เข้าใจยาเบื้องต้น ไม่ใช้แทนคำสั่งยา ฉลากผลิตภัณฑ์ แนวทางสถานพยาบาล หรือการประเมินของผู้เชี่ยวชาญ`
     : `${report.limitations}\n\nThis fixed report supports information retrieval and does not replace an authorized order, product label, local protocol, or professional assessment.`;
 
   return `# ${titles[sectionKey]}\n\n> ${summary} ${citations}\n\n${fullSections[sectionKey]}\n\n## ${th ? 'หลักฐานที่ใช้' : 'Evidence used'}\n\n${evidence}\n\n## ${th ? 'ขอบเขตความปลอดภัย' : 'Safety boundary'}\n\n${safety}`;
