@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "drugbrief-thai",
+  "account_id": "0d9f003213a95c6b96331090ce62e236",
+  "main": "vinext/server/app-router-entry",
+  "compatibility_date": "2026-08-29",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "drugbrief-cache",
+      "database_id": "67690367-8b0d-47ec-877e-25fad0f7a94a"
+    }
+  ]
+}
