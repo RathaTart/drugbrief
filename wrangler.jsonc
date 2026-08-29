@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "drugbrief-thai",
+  "name": "drugbrief",
   "account_id": "0d9f003213a95c6b96331090ce62e236",
   "main": "vinext/server/app-router-entry",
   "compatibility_date": "2026-08-29",
