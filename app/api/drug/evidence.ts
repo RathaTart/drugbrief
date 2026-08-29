@@ -25,6 +25,7 @@ export type DrugEvidenceBundle = {
   aliases: string[];
   sources: EvidenceSource[];
   providers: string[];
+  routes: string[];
 };
 
 /**
@@ -58,6 +59,46 @@ function comparable(value: unknown) {
 
 function unique(values: string[]) {
   return [...new Set(values.map((value) => cleanText(value, 180)).filter(Boolean))];
+}
+
+// Canonicalizes route strings from different sources (openFDA is upper-case like
+// "INTRAVENOUS"; RxNorm dose-form names embed the route in mixed case) so the same
+// route from two sources dedupes into one entry instead of two near-identical ones.
+function normalizeRoute(value: string) {
+  const trimmed = cleanText(value, 60);
+  if (!trimmed) return '';
+  return trimmed.replace(/\w\S*/g, (word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
+}
+
+// RxNorm dose-form names (from Semantic Clinical Drug concepts) embed the route as
+// part of the form, e.g. "Morphine Sulfate 10 MG Oral Tablet" or "... Injectable
+// Solution". This maps the common phrases to a canonical route so a drug's full set
+// of marketed routes can be recovered even when only one product label was sampled.
+const ROUTE_KEYWORD_PATTERNS: Array<{ pattern: RegExp; route: string }> = [
+  { pattern: /sublingual/i, route: 'Sublingual' },
+  { pattern: /buccal/i, route: 'Buccal' },
+  { pattern: /\boral\b|chewable/i, route: 'Oral' },
+  { pattern: /prefilled syringe|injectable|injection|\bcartridge\b/i, route: 'Injection' },
+  { pattern: /epidural/i, route: 'Epidural' },
+  { pattern: /intrathecal/i, route: 'Intrathecal' },
+  { pattern: /rectal/i, route: 'Rectal' },
+  { pattern: /vaginal/i, route: 'Vaginal' },
+  { pattern: /transdermal/i, route: 'Transdermal' },
+  { pattern: /topical|cutaneous/i, route: 'Topical' },
+  { pattern: /ophthalmic/i, route: 'Ophthalmic' },
+  { pattern: /\botic\b/i, route: 'Otic' },
+  { pattern: /nasal/i, route: 'Nasal' },
+  { pattern: /inhal/i, route: 'Inhalation' },
+];
+
+function routesFromDoseFormNames(names: string[]) {
+  const routes = new Set<string>();
+  for (const name of names) {
+    for (const { pattern, route } of ROUTE_KEYWORD_PATTERNS) {
+      if (pattern.test(name)) routes.add(route);
+    }
+  }
+  return [...routes];
 }
 
 function decodeXml(value: string) {
@@ -197,13 +238,39 @@ async function resolveRxNorm(query: string, signal: AbortSignal, resolveAlias?: 
   };
 }
 
+// A single FDA label only covers one marketed product (e.g. one oral formulation),
+// so relying on it alone under-reports a drug's real routes of administration.
+// RxNorm's Semantic Clinical Drug concepts enumerate every marketed formulation for
+// the ingredient, giving a comprehensive route list independent of which one product
+// label happened to be sampled.
+async function fetchRxNormRoutes(rxcui: string, signal: AbortSignal): Promise<string[]> {
+  if (!rxcui) return [];
+  try {
+    const related = await fetchJson(
+      withParams(`${RXNAV_BASE}/rxcui/${encodeURIComponent(rxcui)}/related.json`, { tty: 'SCD+SBD' }),
+      signal,
+    );
+    const groups = array(record(record(related.relatedGroup).conceptGroup));
+    const names: string[] = [];
+    for (const groupValue of groups) {
+      for (const conceptValue of array(record(record(groupValue).conceptProperties).conceptProperty)) {
+        const name = cleanText(record(conceptValue).name, 180);
+        if (name) names.push(name);
+      }
+    }
+    return routesFromDoseFormNames(names);
+  } catch {
+    return [];
+  }
+}
+
 function labelSearchName(query: string, canonicalName: string, ingredients: string[]) {
   const ingredient = ingredients.find((name) => comparable(name) !== comparable(query));
   const candidate = ingredient || canonicalName || query;
   return cleanText(candidate.replace(/\s+\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml).*$/i, ''), 120) || query;
 }
 
-async function fetchOpenFda(labelName: string, signal: AbortSignal): Promise<EvidenceSource | null> {
+async function fetchOpenFda(labelName: string, signal: AbortSignal): Promise<{ source: EvidenceSource; routes: string[] } | null> {
   const apiKey = cleanText(process.env.OPENFDA_API_KEY, 300);
   const expressions = [
     `openfda.generic_name:"${labelName.replace(/["\\]/g, ' ')}"`,
@@ -212,8 +279,11 @@ async function fetchOpenFda(labelName: string, signal: AbortSignal): Promise<Evi
   let data: Record<string, unknown> | null = null;
   let publicUrl = '';
   for (const search of expressions) {
-    const publicRequest = withParams(OPENFDA_LABEL_URL, { search, limit: '3' });
-    const request = withParams(OPENFDA_LABEL_URL, { search, limit: '3', api_key: apiKey || undefined });
+    // Fetch enough results to cover a drug's different marketed formulations (e.g. oral
+    // and injectable), not just the single best-documented label, so routes below can
+    // be aggregated across all of them instead of only the label picked for narrative text.
+    const publicRequest = withParams(OPENFDA_LABEL_URL, { search, limit: '10' });
+    const request = withParams(OPENFDA_LABEL_URL, { search, limit: '10', api_key: apiKey || undefined });
     try {
       data = await fetchJson(request, signal);
       publicUrl = publicRequest.toString();
@@ -224,6 +294,9 @@ async function fetchOpenFda(labelName: string, signal: AbortSignal): Promise<Evi
   }
   const results = array(data?.results);
   if (!results.length) return null;
+  const routes = [...new Set(
+    results.flatMap((item) => cleanArray(record(record(item).openfda).route, 5)).map(normalizeRoute).filter(Boolean),
+  )];
   const scored = results.map((item) => {
     const label = record(item);
     const score = ['indications_and_usage', 'purpose', 'warnings', 'warnings_and_cautions', 'adverse_reactions', 'drug_interactions', 'clinical_pharmacology']
@@ -252,13 +325,16 @@ async function fetchOpenFda(labelName: string, signal: AbortSignal): Promise<Evi
   const setId = cleanText(label.set_id, 80) || cleanArray(openfda.spl_set_id, 1)[0];
   const title = brands ? `${generic} — FDA product label (${brands.split(',')[0]})` : `${generic} — FDA product label`;
   return {
-    id: '',
-    title,
-    url: setId ? `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${encodeURIComponent(setId)}` : publicUrl,
-    publisher: 'U.S. Food and Drug Administration · openFDA',
-    excerpt: cleanText(evidence, 950),
-    evidence,
-    category: 'label',
+    source: {
+      id: '',
+      title,
+      url: setId ? `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${encodeURIComponent(setId)}` : publicUrl,
+      publisher: 'U.S. Food and Drug Administration · openFDA',
+      excerpt: cleanText(evidence, 950),
+      evidence,
+      category: 'label',
+    },
+    routes,
   };
 }
 
@@ -453,18 +529,33 @@ export async function collectDrugEvidence(
   const identity = await resolveRxNorm(query, signal, resolveAlias);
   const lookupName = identity.rxcui ? identity.canonicalName : query;
   const labelName = labelSearchName(lookupName, identity.canonicalName, identity.ingredients);
-  const tasks = await Promise.allSettled([
+  const [openFda, ...tasks] = await Promise.allSettled([
     fetchOpenFda(labelName, signal),
     fetchDailyMed(labelName, signal),
     fetchMedlinePlus(identity.rxcui, signal),
     fetchRecentPapers(labelName, signal),
     fetchClinicalTrial(labelName, signal),
+    fetchRxNormRoutes(identity.rxcui, signal),
   ]);
+  const [dailyMed, medlinePlus, papers, clinicalTrial, rxNormRoutes] = tasks;
 
   const sources: EvidenceSource[] = identity.source ? [identity.source] : [];
   const providers: string[] = identity.source ? ['RxNorm'] : [];
-  const providerNames = ['openFDA', 'DailyMed', 'MedlinePlus', 'PubMed + Europe PMC', 'ClinicalTrials.gov'];
-  for (const [index, result] of tasks.entries()) {
+  const routes = new Set<string>();
+
+  if (openFda.status === 'fulfilled' && openFda.value) {
+    sources.push(openFda.value.source);
+    providers.push('openFDA');
+    openFda.value.routes.forEach((route) => routes.add(route));
+  } else if (openFda.status === 'rejected') {
+    console.warn('Drug evidence API unavailable:', 'openFDA', openFda.reason instanceof Error ? openFda.reason.message : 'Unknown error');
+  }
+  if (rxNormRoutes.status === 'fulfilled') {
+    rxNormRoutes.value.forEach((route) => routes.add(route));
+  }
+
+  const providerNames = ['DailyMed', 'MedlinePlus', 'PubMed + Europe PMC', 'ClinicalTrials.gov'];
+  for (const [index, result] of [dailyMed, medlinePlus, papers, clinicalTrial].entries()) {
     if (result.status !== 'fulfilled') {
       console.warn('Drug evidence API unavailable:', providerNames[index], result.reason instanceof Error ? result.reason.message : 'Unknown error');
       continue;
@@ -483,6 +574,7 @@ export async function collectDrugEvidence(
     aliases: identity.aliases,
     sources: dedupeSources(sources),
     providers,
+    routes: [...routes],
   };
 }
 

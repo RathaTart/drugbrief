@@ -12,6 +12,7 @@ const REQUEST_TIMEOUT_MS = 90_000;
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT = 8;
+const HIGH_TRAFFIC_NOTICE = 'ขณะนี้มีผู้ใช้งานจำนวนมาก กรุณารอสักครู่ (ไม่กี่วินาที) แล้วลองใหม่อีกครั้ง';
 
 const TRUSTED_DOMAINS = [
   'dailymed.nlm.nih.gov', 'medlineplus.gov', 'fda.gov', 'accessdata.fda.gov',
@@ -279,7 +280,7 @@ export async function POST(request: Request) {
   if (isRateLimited(clientIp(request))) return json({ error: 'ค้นรายละเอียดบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่' }, 429);
 
   const openRouterKey = process.env.OPENROUTER_API_KEY;
-  if (!openRouterKey) return json({ error: 'ระบบค้นข้อมูลยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง' }, 503);
+  if (!openRouterKey) return json({ error: HIGH_TRAFFIC_NOTICE }, 503);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const input: DetailInput = { query, language, audience, sectionKey, summary, items };
@@ -307,9 +308,9 @@ export async function POST(request: Request) {
       usage: 'usage' in result ? result.usage : undefined,
     });
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') return json({ error: 'ค้นและสร้างรายละเอียดนานเกินไป กรุณาลองใหม่' }, 504);
+    if (error instanceof Error && error.name === 'AbortError') return json({ error: HIGH_TRAFFIC_NOTICE }, 504);
     console.error('Focused drug detail failed:', error instanceof Error ? error.message : 'Unknown error');
-    return json({ error: quotaLike(error) ? 'ขณะนี้มีผู้ใช้งานจำนวนมาก กรุณาลองใหม่ภายหลัง' : 'ไม่สามารถค้นรายละเอียดได้ กรุณาลองใหม่' }, quotaLike(error) ? 429 : 500);
+    return json({ error: HIGH_TRAFFIC_NOTICE }, quotaLike(error) ? 429 : 500);
   } finally {
     clearTimeout(timeout);
   }

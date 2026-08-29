@@ -11,6 +11,7 @@ const RATE_LIMIT = 6;
 const MIN_RELEVANT_SOURCES = 3;
 const MIN_USABLE_SOURCES = 2;
 const LIMITED_EVIDENCE_NOTICE = 'ข้อมูลอ้างอิงมีจำกัด กรุณาตรวจสอบเพิ่มเติมเองด้วยนะครับ';
+const HIGH_TRAFFIC_NOTICE = 'ขณะนี้มีผู้ใช้งานจำนวนมาก กรุณารอสักครู่ (ไม่กี่วินาที) แล้วลองใหม่อีกครั้ง';
 
 const TRUSTED_DOMAINS = [
   'dailymed.nlm.nih.gov',
@@ -245,6 +246,18 @@ function cleanList(value: unknown, maxItems = 10) {
   return value.map((item) => cleanText(item, 500)).filter(Boolean).slice(0, maxItems);
 }
 
+function mergeRoutes(modelRoutes: string[], verifiedRoutes: string[]) {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const route of [...modelRoutes, ...verifiedRoutes]) {
+    const key = route.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(route);
+  }
+  return merged.slice(0, 8);
+}
+
 function parseContent(content: unknown) {
   if (typeof content !== 'string') throw new Error('Model returned no text content');
   const trimmed = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -288,7 +301,7 @@ function relevantSource(source: CitationSource, query: string, raw: Record<strin
   return aliases.some((alias) => evidence.includes(alias));
 }
 
-function normalizeReport(raw: Record<string, unknown>, annotationSources: CitationSource[], query: string): DrugReport {
+function normalizeReport(raw: Record<string, unknown>, annotationSources: CitationSource[], query: string, verifiedRoutes: string[] = []): DrugReport {
   const modelSources = Array.isArray(raw.sources) ? raw.sources : [];
   const candidates: Array<CitationSource & { originalId?: string }> = [];
   for (const item of modelSources) {
@@ -386,7 +399,11 @@ function normalizeReport(raw: Record<string, unknown>, annotationSources: Citati
     quickFacts: {
       drugClass: cleanText(quick.drugClass, 250) || cleanText(raw.drugClass, 250),
       forms: cleanList(quick.forms, 8).length ? cleanList(quick.forms, 8) : cleanList(raw.forms, 8),
-      routes: cleanList(quick.routes, 8).length ? cleanList(quick.routes, 8) : cleanList(raw.routes, 8),
+      // Routes come from RxNorm + every matched FDA label, not just what the model wrote,
+      // so a route it under-reported (e.g. only "oral" for a drug that's also injectable)
+      // still shows up. Case-insensitive merge so "Oral" from the model and "Oral" from
+      // verifiedRoutes don't duplicate.
+      routes: mergeRoutes(cleanList(quick.routes, 8).length ? cleanList(quick.routes, 8) : cleanList(raw.routes, 8), verifiedRoutes),
       useForViruses: cleanText(quick.useForViruses, 250) || cleanText(raw.useForViruses, 250),
     },
     generalInformation: section(raw.generalInformation, raw.indications),
@@ -449,7 +466,8 @@ Safety rules:
 - Include at least ${MIN_RELEVANT_SOURCES} distinct relevant sources in sources and use at least ${MIN_RELEVANT_SOURCES} source ids across the report when the supplied evidence supports them.
 - Return only JSON matching the supplied schema. Each citationIds entry must reference an id present in sources. Each source URL must be one actually supplied as evidence.
 - Every section object needs all three fields filled: summary (2-4 sentences), items (3-6 short bullets holding the concrete specifics, not a restatement of summary), and citationIds. A section left empty is treated as a failed report, so use the evidence you were given.
-- generalInformation, mechanism, precautions, interactions and sideEffects must always be filled when the evidence supports them.`;
+- generalInformation, mechanism, precautions, interactions and sideEffects must always be filled when the evidence supports them.
+- The supplied evidence may only sample some of a drug's marketed forms, strengths, or routes, not all of them. Never phrase quickFacts.forms/routes/strengths or any summary as if the list shown is the complete or only set available — describe what the evidence documents, not what it does not.`;
 }
 
 async function openRouterRequest(
@@ -558,7 +576,7 @@ async function runOpenRouter(
           { role: 'system', content: systemPrompt(language, audience) },
           {
             role: 'user',
-            content: `${attempt ? 'The previous formatting response was empty or invalid. Return one complete JSON object this time.\n\n' : ''}Return one JSON object matching exactly this schema, with no extra fields and no markdown fences:\n${JSON.stringify(reportSchema)}\n\nCreate the fixed-format drug report for ${JSON.stringify(query)} using ONLY the structured open-database evidence below. RxNorm supports identity, labels support established safety/use facts, papers support only the claims studied, and ClinicalTrials.gov supports only research-status statements. Never present a trial as an approved indication. Do not add facts that are absent from the evidence. Every non-empty section must cite supplied source ids. Preserve the supplied source ids; the server will restore the verified URLs.\n\nNORMALIZED IDENTITY:\n${JSON.stringify({ canonicalName: bundle.canonicalName, rxcui: bundle.rxcui, aliases: bundle.aliases })}\n\nAPI EVIDENCE:\n${researchText}\n\nAPPROVED SOURCES:\n${JSON.stringify(evidence)}`,
+            content: `${attempt ? 'The previous formatting response was empty or invalid. Return one complete JSON object this time.\n\n' : ''}Return one JSON object matching exactly this schema, with no extra fields and no markdown fences:\n${JSON.stringify(reportSchema)}\n\nCreate the fixed-format drug report for ${JSON.stringify(query)} using ONLY the structured open-database evidence below. RxNorm supports identity, labels support established safety/use facts, papers support only the claims studied, and ClinicalTrials.gov supports only research-status statements. Never present a trial as an approved indication. Do not add facts that are absent from the evidence. Every non-empty section must cite supplied source ids. Preserve the supplied source ids; the server will restore the verified URLs.${bundle.routes.length ? ` quickFacts.routes must include every one of these verified routes of administration (add more only if the evidence names them too, never remove these): ${JSON.stringify(bundle.routes)}.` : ''}\n\nNORMALIZED IDENTITY:\n${JSON.stringify({ canonicalName: bundle.canonicalName, rxcui: bundle.rxcui, aliases: bundle.aliases })}\n\nAPI EVIDENCE:\n${researchText}\n\nAPPROVED SOURCES:\n${JSON.stringify(evidence)}`,
           },
         ],
         response_format: { type: 'json_object' },
@@ -575,7 +593,7 @@ async function runOpenRouter(
   }
   if (!parsed) throw lastFormattingError instanceof Error ? lastFormattingError : new Error('Model returned invalid JSON');
 
-  const report = normalizeReport(parsed, researchSources, query);
+  const report = normalizeReport(parsed, researchSources, query, bundle.routes);
   if (!report.overview && report.sources.length > 0) {
     report.overview = report.generalInformation.summary
       || report.generalInformation.items[0]
@@ -634,7 +652,7 @@ export async function POST(request: Request) {
 
   const openRouterKey = process.env.OPENROUTER_API_KEY;
   if (!openRouterKey) {
-    return json({ error: 'ระบบค้นข้อมูลยังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง' }, 503);
+    return json({ error: HIGH_TRAFFIC_NOTICE }, 503);
   }
 
   const controller = new AbortController();
@@ -672,13 +690,13 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      return json({ error: 'การค้นหาใช้เวลานานเกินไป กรุณาลองใหม่' }, 504);
+      return json({ error: HIGH_TRAFFIC_NOTICE }, 504);
     }
     console.error('Drug search failed:', error instanceof Error ? error.message : 'Unknown error');
     if (isQuotaError(error)) {
-      return json({ error: 'ขณะนี้มีผู้ใช้งานจำนวนมาก กรุณารอสักครู่แล้วลองใหม่' }, 429);
+      return json({ error: HIGH_TRAFFIC_NOTICE }, 429);
     }
-    return json({ error: 'เกิดข้อผิดพลาดขณะค้นข้อมูล กรุณาลองใหม่อีกครั้ง' }, 500);
+    return json({ error: HIGH_TRAFFIC_NOTICE }, 500);
   } finally {
     clearTimeout(timeout);
   }
