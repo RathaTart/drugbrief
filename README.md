@@ -1,5 +1,14 @@
 # DrugBrief | Thai & English drug information
 
+## Website preview
+
+[Open DrugBrief](https://drugbrief.ratha-tart.workers.dev/)
+
+![DrugBrief live homepage](docs/screenshots/drugbrief-live.png)
+
+Actual live homepage, captured September 2026 at 1280 × 800 (16:10).
+
+
 A web application that searches for drug information and presents AI-generated summaries with source references, supporting Thai and English queries.
 
 **Stack:** TypeScript · React · Tailwind CSS · OpenRouter · Vinext/Vite
