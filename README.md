@@ -1,55 +1,117 @@
-# DrugBrief | Thai & English drug information
+# DrugBrief
+
+Drug information made easier to explore. Search using Thai or English drug names and read AI-generated summaries with references you can open and check.
+
+## [Open the live website →](https://drugbrief.ratha-tart.workers.dev/)
+
+**React · TypeScript · Tailwind CSS · Vinext/Vite · OpenRouter · Cloudflare Workers**
 
 ## Website preview
 
-[Open DrugBrief](https://drugbrief.ratha-tart.workers.dev/)
+[![DrugBrief live homepage](docs/screenshots/drugbrief-live.png)](https://drugbrief.ratha-tart.workers.dev/)
 
-![DrugBrief live homepage](docs/screenshots/drugbrief-live.png)
+*Actual live homepage, captured September 2026.*
 
-Actual live homepage, captured September 2026 at 1280 × 800 (16:10).
+## Features
 
+- Thai and English drug-name queries.
+- Readable summaries with linked references.
+- Server-side AI integration that keeps provider keys out of browser requests.
+- Input validation, reference filtering, request timeouts, and best-effort rate limiting.
 
-A web application that searches for drug information and presents AI-generated summaries with source references, supporting Thai and English queries.
+## How it works
 
-**Stack:** TypeScript · React · Tailwind CSS · OpenRouter · Vinext/Vite
+```text
+Drug query → Server API → Information gathering and AI processing
+                                      ↓
+                      Validated response and source links → Reader
+```
 
-## Project at a glance
-
-- A server-side `/api/drug` endpoint handles the AI provider integration, keeping the API key out of browser requests.
-- The documented workflow validates input, filters reference URLs, and includes request timeouts and best-effort rate limiting.
-- Reports link to their sources so readers can check the underlying information.
+The interface lives in [app/DrugSearch.tsx](app/DrugSearch.tsx). Server-side routes live in [app/api](app/api/).
 
 ## Run locally
 
-Use **Node.js 22.13 or newer**. Run `npm install`, copy `.env.example` to `.env.local`, set your `OPENROUTER_API_KEY`, then run `npm run dev`. Keep `.env.local` out of version control. The development and build scripts use Vinext; see [`package.json`](package.json).
+### Requirements
 
-**Scope:** an informational project, not a diagnostic or prescribing tool. Generated information needs independent verification. The original Thai guide and limitations follow.
+- Node.js **22.13 or newer**, as specified in [package.json](package.json).
+- npm.
+- An OpenRouter API key with access to the configured model.
 
----
+### 1. Clone and install
 
-# DrugBrief
+```bash
+git clone https://github.com/RathaTart/drugbrief.git
+cd drugbrief
+npm install
+```
 
-เว็บค้นและสรุปข้อมูลยาสำหรับบุคลากรสุขภาพและบุคคลทั่วไป รองรับชื่อยาภาษาไทย/อังกฤษ ใช้ OpenRouter ค้นเว็บจากแหล่งข้อมูลที่เชื่อถือได้ และแสดงลิงก์อ้างอิงในรายงาน
+### 2. Configure
 
-## เริ่มใช้งานในเครื่อง
+Copy [.env.example](.env.example) to `.env.local`:
 
-ต้องมี Node.js 22.13 ขึ้นไป
+```bash
+cp .env.example .env.local
+```
 
-1. ติดตั้งแพ็กเกจด้วย `npm install`
-2. คัดลอก `.env.example` เป็น `.env.local`
-3. ใส่ `OPENROUTER_API_KEY` ของคุณใน `.env.local` — ห้าม commit ไฟล์นี้
-4. เปิดด้วย `npm run dev`
+On PowerShell, use `Copy-Item .env.example .env.local`.
 
-## การทำงาน
+| Variable | Purpose |
+| --- | --- |
+| `OPENROUTER_API_KEY` | Required provider credential |
+| `OPENROUTER_MODEL` | Model supported by your account and the application |
+| `OPENFDA_API_KEY` | Optional key for higher public-service limits |
+| `NCBI_API_KEY` | Optional NCBI key |
+| `NCBI_CONTACT_EMAIL` | Optional contact email for NCBI requests |
+| `SITE_URL` | Application URL for the environment |
 
-- หน้าเว็บส่งเฉพาะชื่อยา ภาษา และประเภทผู้อ่านมายัง `/api/drug`
-- API key อยู่ฝั่งเซิร์ฟเวอร์เท่านั้น
-- เซิร์ฟเวอร์ใช้ OpenRouter พร้อม web search โดยค่าปริยายคือ `minimax/minimax-m3:free`
-- แหล่งอ้างอิงแสดงข้อความสนับสนุนจากผลการค้นหาเพื่อให้ตรวจสอบที่มาของข้อสรุปได้ โดยไม่เปิดเผย chain-of-thought ภายในของโมเดล
-- ระบบรับอ้างอิงเฉพาะแหล่งทางการหรือสถาบันการแพทย์ที่กำหนด เช่น DailyMed, MedlinePlus, FDA, อย. ไทย, มหิดล, EMA, WHO, NHS, NIH, Mayo Clinic และหน่วยงานกำกับยาในประเทศต่าง ๆ
-- คำตอบถูกตรวจรูปแบบและกรอง URL อ้างอิงก่อนส่งให้เบราว์เซอร์
-- มี input validation, request timeout, best-effort rate limiting และคำเตือนด้านการแพทย์
+The example model may differ from the live deployment. Check its availability before using it. Never commit `.env.local` or real credentials.
 
-## ข้อจำกัด
+### 3. Start
 
-เครื่องมือนี้ให้ข้อมูลทั่วไป ไม่วินิจฉัย ไม่สั่งยา และไม่ให้ขนาดยาเฉพาะบุคคล ต้องตรวจสอบเอกสารกำกับยา คำสั่งยา และแนวทางของสถานพยาบาลก่อนนำไปใช้จริงทุกครั้ง การใช้ API และการค้นเว็บอาจมีข้อจำกัดหรือค่าใช้จ่ายตามบัญชีผู้ให้บริการ
+```bash
+npm run dev
+```
+
+Open the URL printed in the terminal. Try a drug name such as `Paracetamol`; do not include patient names or personal information.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Local development |
+| `npm run build` | Production build |
+| `npm start` | Run built application |
+| `npm run lint` | Run ESLint |
+| `npm run deploy:cloudflare` | Build and deploy through Wrangler |
+
+Deployment requires the intended Cloudflare account, project configuration, and server-side secrets. Local environment files do not configure production secrets automatically. See [package.json](package.json) for the scripts.
+
+## Project structure
+
+```text
+app/
+├── DrugSearch.tsx    # Search interface and results
+├── api/             # Server routes
+├── globals.css      # Styling
+├── layout.tsx       # Shared layout
+└── page.tsx         # Entry page
+docs/screenshots/    # Website captures
+.env.example        # Configuration template
+```
+
+## Limitations
+
+DrugBrief provides general information, not diagnosis or prescribing advice. AI summaries can contain errors; verify cited sources and consult qualified healthcare professionals for medical decisions. Provider availability, limits, and costs depend on configured services. The live deployment and this repository may use different model settings or code revisions.
+
+## สรุปภาษาไทย
+
+DrugBrief เป็นเว็บค้นข้อมูลยาด้วยชื่อภาษาไทยหรือภาษาอังกฤษ พร้อมสรุปให้อ่านง่ายและลิงก์อ้างอิงสำหรับตรวจสอบข้อมูล
+
+- [เปิดใช้งานเว็บไซต์](https://drugbrief.ratha-tart.workers.dev/)
+- ตั้งค่า API key ใน `.env.local` แล้วใช้ `npm run dev` เพื่อรันในเครื่อง
+- ไม่ควรกรอกข้อมูลส่วนบุคคลหรือข้อมูลผู้ป่วย
+- ข้อมูลไม่ใช้แทนการวินิจฉัยหรือคำแนะนำจากแพทย์และเภสัชกร
+
+## Contributing
+
+Open an issue with reproduction steps or a clear suggestion. Do not include patient information, API keys, or private logs. For a pull request, explain the change and include relevant lint/build results.
