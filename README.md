@@ -1,3 +1,23 @@
+# DrugBrief | Thai & English drug information
+
+A web application that searches for drug information and presents AI-generated summaries with source references, supporting Thai and English queries.
+
+**Stack:** TypeScript · React · Tailwind CSS · OpenRouter · Vinext/Vite
+
+## Project at a glance
+
+- A server-side `/api/drug` endpoint handles the AI provider integration, keeping the API key out of browser requests.
+- The documented workflow validates input, filters reference URLs, and includes request timeouts and best-effort rate limiting.
+- Reports link to their sources so readers can check the underlying information.
+
+## Run locally
+
+Use **Node.js 22.13 or newer**. Run `npm install`, copy `.env.example` to `.env.local`, set your `OPENROUTER_API_KEY`, then run `npm run dev`. Keep `.env.local` out of version control. The development and build scripts use Vinext; see [`package.json`](package.json).
+
+**Scope:** an informational project, not a diagnostic or prescribing tool. Generated information needs independent verification. The original Thai guide and limitations follow.
+
+---
+
 # DrugBrief
 
 เว็บค้นและสรุปข้อมูลยาสำหรับบุคลากรสุขภาพและบุคคลทั่วไป รองรับชื่อยาภาษาไทย/อังกฤษ ใช้ OpenRouter ค้นเว็บจากแหล่งข้อมูลที่เชื่อถือได้ และแสดงลิงก์อ้างอิงในรายงาน
